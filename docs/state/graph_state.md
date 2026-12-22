@@ -2,7 +2,7 @@
 
 Status: approved from plan. Edit this file before changing `models/models.py`.
 
-Agents communicate only through this state. Conditional edges read `validation.passed`, `validation.needs_info`, `critique.verdict`, `approval.decision`, and `payment.status`.
+Agents communicate only through this state. Conditional edges read `validation.passed`, `validation.needs_info`, `critique.verdict`, and `approval_attempts`.
 
 ## GraphState
 

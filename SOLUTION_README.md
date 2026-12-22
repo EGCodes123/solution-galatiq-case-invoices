@@ -236,7 +236,7 @@ Formatting rules used here:
 - `approve` and `critique` share the same four tools
 - `request_info` has two tools
 - `ingest`, `validate`, and `pay` are deterministic Python and have no tools
-- `pay` is the assignment payment stage: approved USD invoices call `mock_payment`, rejected invoices are logged with reasoning
+- `pay` is the assignment payment stage: clean USD invoices at or under $10,000 call `mock_payment`, invoices over $10,000 and non-USD invoices are held for human VP review, and rejected invoices are logged with reasoning
 - a bound tool is available to the model and is not necessarily invoked on every run
 
 | LLM node | Bound tools |
@@ -339,7 +339,8 @@ The LLM cannot invent missing vendor data, override a hard validation failure, o
 - Missing fields stay missing
 - Repeated SKUs are aggregated for stock checks
 - Recoverable missing fields are currently invoice number, vendor, and due date
-- Hard failures such as unknown items, stock problems, negative quantities, arithmetic errors, fraud language, or duplicates are rejected without a vendor email
+- Hard failures such as unknown items, stock problems, negative quantities, arithmetic errors, or duplicates are rejected without a vendor email
+- Fraud language is a warning. It does not by itself fail validation or send a vendor email
 - INV-1009 is rejected, not held, because it also has a negative quantity and arithmetic mismatch
 - None of the 20 sample invoices trigger the email path. Use `data/demo/invoice_missing_vendor.json` to test the draft
 - None of the passing sample invoices exceed $10,000. Use `data/demo/invoice_high_value.json` to test the VP hold
