@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+inventory.db
+payments.db
+output/
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
+.DS_Store
+.cursor/

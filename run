@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+if command -v python3 >/dev/null 2>&1; then
+  exec python3 main.py "$@"
+fi
+if command -v python3.11 >/dev/null 2>&1; then
+  exec python3.11 main.py "$@"
+fi
+echo "Python 3 is required. Install Python 3.11+ and retry." >&2
+exit 1

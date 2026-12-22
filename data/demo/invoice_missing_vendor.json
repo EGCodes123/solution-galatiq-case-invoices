@@ -1,0 +1,17 @@
+{
+  "invoice_number": "INV-2003",
+  "vendor": {
+    "name": "",
+    "address": null
+  },
+  "date": "2026-01-15",
+  "due_date": "2026-02-01",
+  "line_items": [
+    {"item": "WidgetA", "quantity": 1, "unit_price": 250.00}
+  ],
+  "subtotal": 250.00,
+  "tax_amount": 0.00,
+  "total": 250.00,
+  "currency": "USD",
+  "payment_terms": "Net 15"
+}
