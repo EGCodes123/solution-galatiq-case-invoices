@@ -19,9 +19,9 @@ ATTENTION_STATUSES = VP_HOLD_STATUSES | {"needs_info"}
 STATUS_LABELS = {
     "paid": "Paid",
     "rejected": "Rejected",
-    "pending_vp_review": "Needs your approval",
-    "pending_vp_fx_review": "Needs FX approval",
-    "needs_info": "Needs vendor info",
+    "pending_vp_review": "Pending approval",
+    "pending_vp_fx_review": "Pending FX approval",
+    "needs_info": "Pending vendor information",
     "held": "Held",
     "duplicate": "Duplicate",
     "failed": "Failed",
@@ -36,6 +36,16 @@ STATUS_TONES = {
     "duplicate": "rejected",
     "failed": "rejected",
 }
+STATUS_BUCKETS = (
+    ("paid", "Paid"),
+    ("pending_vp_review", "Pending approval"),
+    ("pending_vp_fx_review", "Pending FX approval"),
+    ("needs_info", "Pending vendor information"),
+    ("rejected", "Rejected"),
+    ("duplicate", "Duplicate"),
+    ("failed", "Failed"),
+    ("held", "Held"),
+)
 QUEUE_FILTERS = {
     "all": "All invoices",
     "needs_attention": "Needs attention",
@@ -70,10 +80,35 @@ def status_tone(status: str | None) -> str:
     return STATUS_TONES.get(status, "held")
 
 
+def _as_decimal(value: Any) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def format_amount(amount: Any) -> str:
+    value = _as_decimal(amount)
+    if value is None:
+        return "—"
+    return f"{value:,.2f}"
+
+
+def format_usd(amount: Any) -> str:
+    value = _as_decimal(amount)
+    if value is None:
+        return "—"
+    return f"${value:,.2f}"
+
+
 def format_money(amount: Any, currency: str | None) -> str:
     if amount is None or amount == "":
         return "—"
-    text = str(amount)
+    text = format_amount(amount)
+    if text == "—":
+        text = str(amount)
     return f"{text} {currency}".strip() if currency else text
 
 
@@ -112,11 +147,48 @@ def flag_reasons(state: GraphState) -> list[str]:
     return ["This invoice is waiting for a person to review it."]
 
 
+def usd_equivalent_for_state(state: GraphState | None) -> Decimal | None:
+    if state is None:
+        return None
+    if state.validation is not None and state.validation.usd_equivalent is not None:
+        return state.validation.usd_equivalent
+    if state.fx is not None and state.fx.converted_amount is not None:
+        return state.fx.converted_amount
+    invoice = state.invoice
+    if invoice is None or invoice.total is None:
+        return None
+    if (invoice.currency or "USD").upper() == "USD":
+        return invoice.total
+    return None
+
+
+def primary_issue(state: GraphState | None) -> str:
+    if state is None:
+        return "—"
+    if state.validation is not None:
+        blocking = [issue.message for issue in state.validation.issues if issue.severity == "blocking"]
+        if blocking:
+            return blocking[0]
+        warnings = [issue.message for issue in state.validation.issues if issue.severity == "warning"]
+        if warnings:
+            return warnings[0]
+    if state.final_status in VP_HOLD_STATUSES:
+        reasons = flag_reasons(state)
+        if reasons:
+            return reasons[0]
+    if state.payment is not None and state.payment.detail:
+        reasons = unique_sentences(state.payment.detail)
+        if reasons:
+            return reasons[0]
+    return "—"
+
+
 def queue_row(record: dict, state: GraphState | None) -> dict[str, Any]:
     invoice = None if state is None else state.invoice
     amount = None if invoice is None else invoice.total
     currency = None if invoice is None else invoice.currency
     due_date = None if invoice is None else invoice.due_date
+    usd_equivalent = usd_equivalent_for_state(state)
     return {
         "run_id": record["run_id"],
         "invoice_number": record.get("invoice_number") or (None if invoice is None else invoice.invoice_number),
@@ -124,10 +196,13 @@ def queue_row(record: dict, state: GraphState | None) -> dict[str, Any]:
         "amount": amount,
         "currency": currency,
         "amount_label": format_money(amount, currency),
+        "usd_equivalent": usd_equivalent,
+        "usd_label": "Unavailable" if usd_equivalent is None else format_usd(usd_equivalent),
         "status": record.get("final_status"),
         "status_label": status_label(record.get("final_status")),
         "due_date": due_date,
         "due_date_label": format_date(due_date),
+        "issue": primary_issue(state),
         "source": source_name(record.get("source_path") or (None if state is None else state.invoice_path)),
         "source_path": record.get("source_path"),
         "updated_at": record.get("updated_at"),
@@ -181,16 +256,26 @@ def filter_after_status(status: str | None) -> str:
     return "all"
 
 
-def _as_decimal(value: Any) -> Decimal | None:
-    if value is None or value == "":
-        return None
-    try:
-        return Decimal(str(value))
-    except (InvalidOperation, ValueError):
-        return None
+def invoice_identity(row: dict[str, Any]) -> tuple[str, str]:
+    number = row.get("invoice_number")
+    if number:
+        return (str(number).upper(), str(row.get("vendor") or "").strip().lower())
+    return ("run", str(row.get("run_id") or ""))
 
 
-def paid_usd_total(path: Path | None = None) -> Decimal:
+def latest_invoice_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    latest: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for row in rows:
+        key = invoice_identity(row)
+        if key in seen:
+            continue
+        seen.add(key)
+        latest.append(row)
+    return latest
+
+
+def paid_usd_summary(path: Path | None = None) -> dict[str, Any]:
     init_payments(path)
     conn = connect(payments_db(path))
     try:
@@ -200,6 +285,7 @@ def paid_usd_total(path: Path | None = None) -> Decimal:
     finally:
         conn.close()
     total = Decimal("0")
+    unknown = 0
     for row in rows:
         usd_amount = _as_decimal(row["usd_amount"])
         if usd_amount is not None:
@@ -209,15 +295,84 @@ def paid_usd_total(path: Path | None = None) -> Decimal:
             amount = _as_decimal(row["amount"])
             if amount is not None:
                 total += amount
-    return total
+                continue
+        unknown += 1
+    return {"amount": total, "count": len(rows), "unknown": unknown}
+
+
+def paid_usd_total(path: Path | None = None) -> Decimal:
+    return paid_usd_summary(path)["amount"]
+
+
+def _bucket_amount(rows: list[dict[str, Any]], statuses: set[str]) -> dict[str, Any]:
+    amount = Decimal("0")
+    count = 0
+    unknown = 0
+    for row in rows:
+        if row.get("status") not in statuses:
+            continue
+        count += 1
+        usd_equivalent = _as_decimal(row.get("usd_equivalent"))
+        if usd_equivalent is None:
+            unknown += 1
+            continue
+        amount += usd_equivalent
+    return {"amount": amount, "count": count, "unknown": unknown}
+
+
+def status_distribution(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    latest = latest_invoice_rows(rows)
+    total = len(latest)
+    distribution = []
+    for status, label in STATUS_BUCKETS:
+        count = sum(1 for row in latest if row.get("status") == status)
+        if count:
+            distribution.append(
+                {
+                    "status": status,
+                    "label": label,
+                    "count": count,
+                    "share": 0 if total == 0 else count / total,
+                    "tone": status_tone(status),
+                }
+            )
+    return distribution
+
+
+def workflow_timeline(state: GraphState) -> list[dict[str, str]]:
+    timeline = []
+    for stage, label in WORKFLOW_STAGES:
+        if not stage_ran(state, stage):
+            timeline.append({"stage": stage, "label": label, "result": "skipped"})
+            continue
+        result = "completed"
+        if stage == "validation" and state.validation is not None and not state.validation.passed:
+            result = "failed"
+        elif stage == "payment" and state.final_status in {"rejected", "failed", "duplicate"}:
+            result = "failed"
+        timeline.append({"stage": stage, "label": label, "result": result})
+    return timeline
 
 
 def overview_metrics(rows: list[dict[str, Any]], path: Path | None = None) -> dict[str, Any]:
+    latest = latest_invoice_rows(rows)
+    paid = paid_usd_summary(path)
+    approval = _bucket_amount(latest, VP_HOLD_STATUSES)
+    rejected = _bucket_amount(latest, {"rejected"})
+    vendor = _bucket_amount(latest, {"needs_info"})
     return {
-        "awaiting_approval": sum(1 for row in rows if row.get("status") in VP_HOLD_STATUSES),
-        "paid_usd": paid_usd_total(path),
-        "rejected": sum(1 for row in rows if row.get("status") == "rejected"),
-        "awaiting_vendor_info": sum(1 for row in rows if row.get("status") == "needs_info"),
+        "awaiting_approval": approval["count"],
+        "awaiting_approval_usd": approval["amount"],
+        "awaiting_approval_unknown": approval["unknown"],
+        "paid_usd": paid["amount"],
+        "paid_count": paid["count"],
+        "paid_unknown": paid["unknown"],
+        "rejected": rejected["count"],
+        "rejected_usd": rejected["amount"],
+        "rejected_unknown": rejected["unknown"],
+        "awaiting_vendor_info": vendor["count"],
+        "awaiting_vendor_info_usd": vendor["amount"],
+        "awaiting_vendor_info_unknown": vendor["unknown"],
     }
 
 
@@ -362,8 +517,10 @@ def export_queue_csv(rows: list[dict[str, Any]]) -> str:
         "vendor",
         "amount",
         "currency",
+        "usd_equivalent",
         "status",
         "due_date",
+        "issue",
         "source",
         "run_id",
     ]
@@ -376,8 +533,10 @@ def export_queue_csv(rows: list[dict[str, Any]]) -> str:
                 "vendor": csv_safe(row.get("vendor")),
                 "amount": "" if row.get("amount") is None else str(row.get("amount")),
                 "currency": csv_safe(row.get("currency")),
+                "usd_equivalent": "" if row.get("usd_equivalent") is None else str(row.get("usd_equivalent")),
                 "status": csv_safe(row.get("status_label") or row.get("status")),
                 "due_date": csv_safe(row.get("due_date_label") or row.get("due_date")),
+                "issue": csv_safe(row.get("issue")),
                 "source": csv_safe(row.get("source")),
                 "run_id": csv_safe(row.get("run_id")),
             }

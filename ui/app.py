@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Streamlit human review dashboard for Acme accounts payable."""
+"""Streamlit accounts payable dashboard for Acme human review."""
 
 from __future__ import annotations
 
@@ -42,6 +42,7 @@ from db import (
     save_run,
 )
 from tools.parsers import detect_format, load_raw_text
+from ui.components import kpi_card, kpi_grid, queue_table, status_badge, status_donut, timeline
 from ui.helpers import (
     ATTENTION_STATUSES,
     QUEUE_FILTERS,
@@ -55,18 +56,20 @@ from ui.helpers import (
     filter_queue,
     format_date,
     format_money,
+    format_usd,
     missing_fields,
     mock_payment_line,
     mock_payment_preview,
     overview_metrics,
     queue_row,
     resolve_selection,
-    skipped_stages,
     source_name,
+    status_distribution,
     status_label,
-    status_tone,
     store_upload,
+    usd_equivalent_for_state,
     vendor_request_recorded,
+    workflow_timeline,
 )
 
 INVOICE_DIR = ROOT / "data" / "invoices"
@@ -75,99 +78,198 @@ UPLOAD_DIR = ROOT / "output" / "uploads"
 SCENARIOS = [
     ("Clean invoice · should pay", INVOICE_DIR / "invoice_1001.txt"),
     ("Stock shortage · should reject", INVOICE_DIR / "invoice_1002.txt"),
-    ("Over $10,000 · needs your approval", DEMO_DIR / "invoice_high_value.json"),
-    ("Foreign currency · needs your approval", INVOICE_DIR / "invoice_1014.xml"),
+    ("Over $10,000 · pending approval", DEMO_DIR / "invoice_high_value.json"),
+    ("Foreign currency · pending FX approval", INVOICE_DIR / "invoice_1014.xml"),
     ("Missing vendor · draft email", DEMO_DIR / "invoice_missing_vendor.json"),
 ]
 APP_CSS = """
 <style>
-    .block-container { padding-top: 1.2rem; padding-bottom: 2.4rem; max-width: 1180px; }
+    .stApp { background: #F4F7FA; }
+    .block-container { padding-top: 1.1rem; padding-bottom: 2.2rem; max-width: 1280px; }
+    [data-testid="stSidebar"] { background: #0F2744; }
+    [data-testid="stSidebar"] h1,
+    [data-testid="stSidebar"] h2,
+    [data-testid="stSidebar"] h3,
+    [data-testid="stSidebar"] label,
+    [data-testid="stSidebar"] .stMarkdown,
+    [data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+    [data-testid="stSidebar"] [data-testid="stWidgetLabel"],
+    [data-testid="stSidebar"] [data-testid="stWidgetLabel"] * {
+        color: #E2E8F0 !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stExpander"] {
+        background: #163556;
+        border: 1px solid #2A4A6D;
+        border-radius: 10px;
+    }
+    [data-testid="stSidebar"] [data-testid="stExpander"] summary,
+    [data-testid="stSidebar"] [data-testid="stExpander"] summary span,
+    [data-testid="stSidebar"] [data-testid="stExpander"] summary p {
+        color: #F8FAFC !important;
+        background: transparent !important;
+    }
+    [data-testid="stSidebar"] [data-baseweb="select"] > div,
+    [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"],
+    [data-testid="stSidebar"] [data-testid="stDateInput"] input,
+    [data-testid="stSidebar"] input {
+        background: #FFFFFF !important;
+        color: #0F172A !important;
+        border-color: #CBD5E1 !important;
+    }
+    [data-testid="stSidebar"] [data-baseweb="select"] span,
+    [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] *,
+    [data-testid="stSidebar"] [data-testid="stDateInput"] input,
+    [data-testid="stSidebar"] [data-testid="stDateInput"] [data-baseweb="input"] *,
+    [data-testid="stSidebar"] input {
+        color: #0F172A !important;
+    }
+    [data-testid="stSidebar"] button,
+    [data-testid="stSidebar"] button p,
+    [data-testid="stSidebar"] button span {
+        color: #0F172A !important;
+    }
+    [data-testid="stSidebar"] button {
+        background: #FFFFFF !important;
+        border: 1px solid #CBD5E1 !important;
+    }
+    [data-testid="stSidebar"] button[kind="primary"],
+    [data-testid="stSidebar"] [data-testid="stBaseButton-primary"],
+    [data-testid="stSidebar"] button[kind="primary"] p,
+    [data-testid="stSidebar"] [data-testid="stBaseButton-primary"] p {
+        color: #FFFFFF !important;
+        background: #0F766E !important;
+        border-color: #0F766E !important;
+    }
+    [data-testid="stSidebar"] button:disabled,
+    [data-testid="stSidebar"] button:disabled p,
+    [data-testid="stSidebar"] [data-testid="stBaseButton-secondary"]:disabled,
+    [data-testid="stSidebar"] [data-testid="stBaseButton-secondary"]:disabled p {
+        color: #334155 !important;
+        background: #E2E8F0 !important;
+        border-color: #CBD5E1 !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] {
+        background: #F8FAFC !important;
+    }
     [data-testid="stStatusWidget"],
     [data-testid="stDecoration"],
-    [data-testid="stHeaderActionElements"],
-    [data-testid="stMainMenu"],
-    .stDeployButton,
-    #MainMenu {
-        display: none !important;
-    }
-    header[data-testid="stHeader"] {
-        background: transparent;
-    }
-    h1 { letter-spacing: -0.02em; margin-bottom: 0.35rem; }
-    h2, h3 { letter-spacing: -0.015em; }
+    .stDeployButton { display: none !important; }
+    header[data-testid="stHeader"] { background: transparent; }
+    h1, h2, h3 { color: #0F2744; letter-spacing: -0.02em; }
     .workspace-kicker {
-        color: #4D7C0F;
-        font-size: 0.78rem;
+        color: #0F766E;
+        font-size: 0.74rem;
         font-weight: 700;
-        letter-spacing: 0.08em;
+        letter-spacing: 0.1em;
         text-transform: uppercase;
-        margin-bottom: 0.2rem;
-    }
-    .workspace-lead { font-size: 1.02rem; margin-bottom: 0.35rem; }
-    .sim-note { opacity: 0.78; font-size: 0.9rem; margin-bottom: 1rem; }
-    .next-step {
-        background: #f7fee7;
-        border: 1px solid #bef264;
-        border-radius: 12px;
-        padding: 0.85rem 1rem;
-        margin: 0.2rem 0 1.2rem 0;
-    }
-    .next-step strong { color: #3F6212; }
-    .section-kicker {
-        color: #4D7C0F;
-        font-size: 0.75rem;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        margin: 1.3rem 0 0.15rem 0;
-    }
-    .status-badge {
-        display: inline-block;
-        border-radius: 999px;
-        padding: 0.18rem 0.7rem;
-        font-size: 0.82rem;
-        font-weight: 650;
-        border: 1px solid transparent;
-        line-height: 1.4;
-    }
-    .status-paid { background: #ecfccb; color: #3F6212; border-color: #bef264; }
-    .status-rejected { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
-    .status-attention { background: #fef9c3; color: #854d0e; border-color: #fde047; }
-    .status-info { background: #ecfccb; color: #3F6212; border-color: #a3e635; }
-    .status-held { background: #e2e8f0; color: #334155; border-color: #cbd5e1; }
-    .review-identity { margin: 0.2rem 0 0.8rem 0; }
-    .review-identity h2 { margin-bottom: 0.35rem; }
-    .identity-grid {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 0.9rem 1.1rem;
-        margin: 0.4rem 0 0.9rem 0;
-    }
-    .identity-label {
-        font-size: 0.78rem;
-        font-weight: 700;
-        opacity: 0.72;
         margin-bottom: 0.15rem;
     }
-    .identity-value {
-        font-size: 1rem;
-        line-height: 1.35;
-        overflow-wrap: anywhere;
+    .workspace-title { margin: 0 0 0.2rem 0; font-size: 1.85rem; }
+    .sim-note { color: #64748B; font-size: 0.86rem; margin-bottom: 1rem; }
+    .section-title {
+        color: #0F2744;
+        font-size: 1.05rem;
+        font-weight: 700;
+        margin: 1.15rem 0 0.7rem 0;
     }
-    @media (prefers-color-scheme: dark) {
-        .workspace-kicker, .section-kicker { color: #bef264; }
-        .next-step { background: #1a2e05; border-color: #4d7c0f; }
-        .next-step strong { color: #d9f99d; }
-        .status-paid { background: #365314; color: #ecfccb; border-color: #4d7c0f; }
-        .status-rejected { background: #7f1d1d; color: #fecaca; border-color: #b91c1c; }
-        .status-attention { background: #713f12; color: #fef9c3; border-color: #a16207; }
-        .status-info { background: #365314; color: #ecfccb; border-color: #4d7c0f; }
-        .status-held { background: #334155; color: #e2e8f0; border-color: #64748b; }
+    .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.85rem;
+        margin-bottom: 0.85rem;
+    }
+    .kpi-card, .donut-card, .table-card, .detail-card, .panel-card {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 14px;
+        box-shadow: 0 1px 2px rgba(15, 39, 68, 0.05);
+    }
+    .overview-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 1rem;
+        margin-bottom: 0.85rem;
+    }
+    .overview-copy { flex: 1; min-width: 0; }
+    .donut-card { width: 390px; flex: 0 0 390px; padding: 0.95rem 1rem 1rem 1rem; }
+    .donut-title { color: #475569; font-size: 0.82rem; font-weight: 700; margin-bottom: 0.55rem; }
+    .donut-body { display: flex; align-items: center; gap: 0.95rem; }
+    .donut-chart { width: 156px; height: 156px; flex: 0 0 156px; }
+    .donut-total { fill: #0F2744; font-size: 20px; font-weight: 750; }
+    .donut-caption { fill: #64748B; font-size: 10px; }
+    .donut-legend { display: flex; flex-direction: column; gap: 0.4rem; flex: 0 0 auto; min-width: 168px; }
+    .donut-legend-item { display: flex; align-items: center; gap: 0.4rem; color: #475569; font-size: 0.82rem; white-space: nowrap; }
+    .donut-legend-item span:last-of-type { flex: 0 0 auto; }
+    .donut-legend-item strong { margin-left: 0.7rem; color: #0F2744; flex: 0 0 auto; }
+    .donut-empty { color: #64748B; font-size: 0.82rem; padding: 1.4rem 0; }
+    .kpi-card { padding: 0.95rem 1rem 0.9rem 1rem; border-top: 3px solid #94A3B8; }
+    .kpi-paid { border-top-color: #15803D; }
+    .kpi-attention { border-top-color: #D97706; }
+    .kpi-rejected { border-top-color: #DC2626; }
+    .kpi-info { border-top-color: #2563EB; }
+    .kpi-top { display: flex; align-items: center; gap: 0.45rem; margin-bottom: 0.45rem; }
+    .kpi-icon {
+        width: 1.45rem; height: 1.45rem; border-radius: 999px;
+        display: inline-flex; align-items: center; justify-content: center;
+        font-size: 0.78rem; font-weight: 700; background: #F1F5F9; color: #334155;
+    }
+    .kpi-paid .kpi-icon { background: #DCFCE7; color: #166534; }
+    .kpi-attention .kpi-icon { background: #FEF3C7; color: #B45309; }
+    .kpi-rejected .kpi-icon { background: #FEE2E2; color: #B91C1C; }
+    .kpi-info .kpi-icon { background: #DBEAFE; color: #1D4ED8; }
+    .kpi-label { color: #475569; font-size: 0.78rem; font-weight: 650; }
+    .kpi-amount { color: #0F2744; font-size: 1.9rem; font-weight: 750; line-height: 1.15; }
+    .kpi-meta { color: #64748B; font-size: 0.8rem; margin-top: 0.25rem; }
+    .kpi-unknown { color: #B45309; font-size: 0.75rem; margin-top: 0.3rem; }
+    .dist-dot { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 999px; flex: 0 0 0.55rem; }
+    .table-card { overflow-x: auto; }
+    .queue-table { width: 100%; border-collapse: collapse; }
+    .queue-table th, .queue-table td { padding: 0.7rem 0.8rem; border-bottom: 1px solid #E2E8F0; text-align: left; vertical-align: top; }
+    .queue-table th { color: #64748B; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; background: #F8FAFC; }
+    .queue-table td { color: #0F172A; font-size: 0.88rem; }
+    .queue-table .num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; color: #0F2744; }
+    .queue-table .issue { color: #475569; max-width: 280px; }
+    .status-badge {
+        display: inline-block; border-radius: 999px; padding: 0.16rem 0.62rem;
+        font-size: 0.76rem; font-weight: 700; border: 1px solid transparent;
+    }
+    .status-paid { background: #DCFCE7; color: #166534; border-color: #86EFAC; }
+    .status-rejected { background: #FEE2E2; color: #B91C1C; border-color: #FCA5A5; }
+    .status-attention { background: #FEF3C7; color: #B45309; border-color: #FCD34D; }
+    .status-info { background: #DBEAFE; color: #1D4ED8; border-color: #93C5FD; }
+    .status-held { background: #E2E8F0; color: #334155; border-color: #CBD5E1; }
+    .detail-card { padding: 1rem 1.1rem; margin-bottom: 0.85rem; }
+    .detail-amount { color: #0F2744; font-size: 2rem; font-weight: 750; line-height: 1.1; }
+    .detail-usd { color: #0F766E; font-size: 0.92rem; font-weight: 650; margin-top: 0.2rem; }
+    .identity-grid {
+        display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.85rem 1rem; margin-top: 0.9rem;
+    }
+    .identity-label { color: #64748B; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+    .identity-value { color: #0F172A; font-size: 0.95rem; margin-top: 0.15rem; overflow-wrap: anywhere; }
+    .timeline { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 0.4rem; margin: 0.4rem 0 0.9rem 0; }
+    .timeline-step { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; padding: 0.55rem 0.45rem; text-align: center; }
+    .timeline-dot { width: 0.55rem; height: 0.55rem; border-radius: 999px; margin: 0 auto 0.35rem auto; background: #94A3B8; }
+    .timeline-completed .timeline-dot { background: #0F766E; }
+    .timeline-failed .timeline-dot { background: #DC2626; }
+    .timeline-skipped .timeline-dot { background: #CBD5E1; }
+    .timeline-label { color: #0F2744; font-size: 0.7rem; font-weight: 700; }
+    .timeline-result { color: #64748B; font-size: 0.68rem; text-transform: capitalize; }
+    .empty-panel {
+        background: #FFFFFF; border: 1px dashed #CBD5E1; border-radius: 14px;
+        padding: 1.1rem 1rem; color: #475569;
+    }
+    .panel-card { padding: 0.95rem 1rem; margin-bottom: 0.8rem; }
+    @media (max-width: 980px) {
+        .kpi-grid, .identity-grid { grid-template-columns: 1fr 1fr; }
+        .timeline { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .overview-head { flex-direction: column; }
+        .donut-card { width: 100%; }
     }
     @media (max-width: 768px) {
         .block-container { padding-left: 0.8rem; padding-right: 0.8rem; }
-        .workspace-lead { font-size: 0.96rem; }
-        .identity-grid { grid-template-columns: 1fr 1fr; }
+        .kpi-amount { font-size: 1.4rem; }
     }
 </style>
 """
@@ -225,12 +327,6 @@ def _invoice_choices() -> list[tuple[str, Path]]:
     return choices
 
 
-def _status_badge(status: str | None) -> str:
-    label = html.escape(status_label(status))
-    tone = html.escape(status_tone(status))
-    return f'<span class="status-badge status-{tone}">{label}</span>'
-
-
 def _safe_text(value: str | None) -> str:
     return value if value else "—"
 
@@ -246,9 +342,7 @@ def _process_selected(invoice_path: Path, as_of: date) -> None:
     st.session_state["selected_run_id"] = state.run_id
     st.session_state["queue_filter"] = filter_after_status(state.final_status)
     st.session_state["queue_search"] = ""
-    st.session_state["flash"] = (
-        f"{invoice_path.name} finished: {status_label(state.final_status)}."
-    )
+    st.session_state["flash"] = f"{invoice_path.name} finished: {status_label(state.final_status)}."
 
 
 def _reset_dashboard() -> None:
@@ -264,25 +358,21 @@ def _reset_dashboard() -> None:
 
 
 def _load_queue_rows() -> list[dict]:
-    rows = []
-    for record in list_runs():
-        rows.append(queue_row(record, load_run(record["run_id"])))
-    return rows
+    return [queue_row(record, load_run(record["run_id"])) for record in list_runs()]
 
 
 def _render_sidebar() -> tuple[date, Path | None, Path | None]:
     with st.sidebar:
-        st.header("1. Add an invoice")
-        st.caption("Pick a sample or upload a file, then click Process. Nothing runs until you do.")
+        st.markdown("**Acme AP**")
+        st.header("Invoice intake")
         choices = _invoice_choices()
         labels = [label for label, _path in choices]
         selected_label = st.selectbox("Sample scenario", labels)
         selected_path = dict(choices)[selected_label]
-        st.caption(selected_path.name)
         uploaded = st.file_uploader(
             "Upload invoice",
             type=["txt", "pdf", "json", "csv", "xml"],
-            help="TXT, PDF, JSON, CSV, and XML. Maximum 2 MB. The file is stored locally and is not processed until you click Process.",
+            help="TXT, PDF, JSON, CSV, and XML. Maximum 2 MB.",
         )
         uploaded_path = None
         if uploaded is not None:
@@ -298,96 +388,80 @@ def _render_sidebar() -> tuple[date, Path | None, Path | None]:
                     st.error(str(exc))
             stored_value = st.session_state.get("uploaded_path")
             uploaded_path = Path(stored_value) if stored_value else None
-            if uploaded_path is not None:
-                st.caption(f"Stored as {uploaded_path.name}")
 
         as_of = st.session_state.get("as_of_date", DEFAULT_AS_OF)
         process_sample = st.button("Process sample", type="primary", width="stretch")
         process_upload = st.button("Process uploaded invoice", width="stretch", disabled=uploaded_path is None)
 
-        st.divider()
-        with st.expander("Settings", expanded=False):
+        with st.expander("Model settings", expanded=False):
             provider = st.radio("Model provider", ["Gemini", "Grok"], horizontal=True)
             _set_provider(provider == "Gemini")
             st.caption(f"Active provider: {current_provider()}")
             as_of = st.date_input("Processing date", value=DEFAULT_AS_OF, key="as_of_date")
 
-        with st.expander("Current inventory", expanded=False):
-            stock = get_all_stock()
-            for item, quantity in stock.items():
+        with st.expander("Inventory", expanded=False):
+            for item, quantity in get_all_stock().items():
                 st.write(f"{item}: {quantity}")
 
         with st.expander("Reset scenario", expanded=False):
-            st.caption("Clears processed invoices and restores starting inventory.")
             confirm = st.checkbox("I want to reset this demo", key="confirm_reset")
             if st.button("Reset scenario", width="stretch", disabled=not confirm):
                 _reset_dashboard()
                 st.rerun()
 
-    sample_to_process = selected_path if process_sample else None
-    upload_to_process = uploaded_path if process_upload else None
-    return as_of, sample_to_process, upload_to_process
-
-
-def _next_step_message(rows: list[dict]) -> str:
-    metrics = overview_metrics(rows)
-    if not rows:
-        return "Start in the left sidebar: choose a sample or upload a file, then click Process."
-    waiting = metrics["awaiting_approval"] + metrics["awaiting_vendor_info"]
-    if waiting:
-        parts = []
-        if metrics["awaiting_approval"]:
-            parts.append(
-                f"{metrics['awaiting_approval']} invoice"
-                f"{'' if metrics['awaiting_approval'] == 1 else 's'} waiting for your approval"
-            )
-        if metrics["awaiting_vendor_info"]:
-            parts.append(
-                f"{metrics['awaiting_vendor_info']} invoice"
-                f"{'' if metrics['awaiting_vendor_info'] == 1 else 's'} waiting for vendor information"
-            )
-        return "Next step: " + " and ".join(parts) + ". Open the invoice below and finish it in Review."
-    return "Nothing is waiting on you. Use the queue to inspect paid or rejected invoices."
+    return as_of, selected_path if process_sample else None, uploaded_path if process_upload else None
 
 
 def _render_header(rows: list[dict]) -> None:
-    st.markdown('<div class="workspace-kicker">Acme accounts payable</div>', unsafe_allow_html=True)
-    st.title("Human Review Dashboard")
     st.markdown(
-        '<p class="workspace-lead">Process invoices on the left, then review anything that needs a person on this page.</p>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        '<p class="sim-note">Payments and vendor emails are simulated locally. Nothing is sent to a bank or mailbox.</p>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        f'<div class="next-step"><strong>What to do now.</strong> {html.escape(_next_step_message(rows))}</div>',
+        (
+            '<div class="overview-head">'
+            '<div class="overview-copy">'
+            '<div class="workspace-kicker">Acme accounts payable</div>'
+            '<h1 class="workspace-title">Accounts Payable</h1>'
+            '<p class="sim-note">Payments and vendor emails are simulated locally.</p>'
+            "</div>"
+            f"{status_donut(status_distribution(rows))}"
+            "</div>"
+        ),
         unsafe_allow_html=True,
     )
 
 
-def _render_metrics(rows: list[dict]) -> None:
-    st.markdown('<div class="section-kicker">Overview</div>', unsafe_allow_html=True)
-    st.subheader("What needs you")
+def _render_overview(rows: list[dict]) -> None:
+    st.markdown('<div class="section-title">Financial overview</div>', unsafe_allow_html=True)
     metrics = overview_metrics(rows)
-    cols = st.columns(4)
-    cols[0].metric("Awaiting human approval", metrics["awaiting_approval"])
-    cols[1].metric("Paid amount (USD)", format_money(metrics["paid_usd"], "USD"))
-    cols[2].metric("Rejected invoices", metrics["rejected"])
-    cols[3].metric("Awaiting vendor information", metrics["awaiting_vendor_info"])
+    st.markdown(
+        kpi_grid(
+            [
+                kpi_card("Total paid amount (USD)", metrics["paid_usd"], metrics["paid_count"], metrics["paid_unknown"], "paid", "$"),
+                kpi_card(
+                    "Pending approval",
+                    metrics["awaiting_approval_usd"],
+                    metrics["awaiting_approval"],
+                    metrics["awaiting_approval_unknown"],
+                    "attention",
+                    "!",
+                ),
+                kpi_card("Rejected invoice amount", metrics["rejected_usd"], metrics["rejected"], metrics["rejected_unknown"], "rejected", "×"),
+                kpi_card(
+                    "Awaiting vendor information",
+                    metrics["awaiting_vendor_info_usd"],
+                    metrics["awaiting_vendor_info"],
+                    metrics["awaiting_vendor_info_unknown"],
+                    "info",
+                    "i",
+                ),
+            ]
+        ),
+        unsafe_allow_html=True,
+    )
 
 
 def _render_queue(rows: list[dict]) -> tuple[list[dict], str | None]:
-    st.markdown('<div class="section-kicker">Step 2</div>', unsafe_allow_html=True)
-    st.subheader("Choose an invoice")
-    st.caption("Search or filter the queue, then open the invoice you want to review.")
+    st.markdown('<div class="section-title">Invoice work queue</div>', unsafe_allow_html=True)
     search_col, filter_col, export_col = st.columns([2, 1, 1])
-    query = search_col.text_input(
-        "Search invoices",
-        key="queue_search",
-        placeholder="Invoice number, vendor, or filename",
-    )
+    query = search_col.text_input("Search invoices", key="queue_search", placeholder="Invoice number, vendor, or filename")
     queue_filter = filter_col.selectbox(
         "Show",
         options=list(QUEUE_FILTERS),
@@ -406,47 +480,30 @@ def _render_queue(rows: list[dict]) -> tuple[list[dict], str | None]:
     )
 
     if not rows:
-        st.info("No invoices have been processed yet. Choose a sample or upload a file, then click Process.")
+        st.markdown('<div class="empty-panel">No invoices have been processed yet. Choose a sample or upload a file, then click Process.</div>', unsafe_allow_html=True)
         return visible, None
     if not visible:
         if query.strip():
-            st.info("No invoices match this search. Clear the search or change the filter.")
+            st.markdown('<div class="empty-panel">No invoices match this search. Clear the search or change the filter.</div>', unsafe_allow_html=True)
         elif queue_filter == "needs_attention":
-            st.info("Nothing needs your attention right now. Switch to All invoices to review completed runs.")
+            st.markdown('<div class="empty-panel">Nothing needs attention right now. Switch to All invoices to review completed runs.</div>', unsafe_allow_html=True)
         else:
-            st.info("No invoices match this filter.")
+            st.markdown('<div class="empty-panel">No invoices match this filter.</div>', unsafe_allow_html=True)
         selected = resolve_selection(st.session_state.get("selected_run_id"), [row["run_id"] for row in rows], [])
-        if selected:
-            st.caption("The selected invoice is outside the current search or filter. It remains open for review.")
         return visible, selected
 
-    st.dataframe(
-        [
-            {
-                "Invoice": row["invoice_number"] or "—",
-                "Vendor": row["vendor"] or "—",
-                "Amount": row["amount_label"],
-                "Status": row["status_label"],
-                "Due date": row["due_date_label"],
-                "Source": row["source"],
-            }
-            for row in visible
-        ],
-        width="stretch",
-        hide_index=True,
-    )
-
+    st.markdown(queue_table(visible), unsafe_allow_html=True)
     visible_ids = [row["run_id"] for row in visible]
     all_ids = [row["run_id"] for row in rows]
     selected = resolve_selection(st.session_state.get("selected_run_id"), all_ids, visible_ids)
     option_ids = visible_ids if selected in visible_ids or selected is None else [selected, *visible_ids]
     labels = {row["run_id"]: row for row in rows}
     selected_run_id = st.selectbox(
-        "Open invoice for review",
+        "Open invoice",
         option_ids,
         index=option_ids.index(selected) if selected in option_ids else 0,
         format_func=lambda run_id: (
-            f"{labels[run_id]['invoice_number'] or '—'} · {labels[run_id]['status_label']} · {labels[run_id]['source']}"
+            f"{labels[run_id]['invoice_number'] or '—'} · {labels[run_id]['status_label']} · {labels[run_id]['vendor'] or '—'}"
         ),
     )
     st.session_state["selected_run_id"] = selected_run_id
@@ -455,12 +512,8 @@ def _render_queue(rows: list[dict]) -> tuple[list[dict], str | None]:
     return visible, selected_run_id
 
 
-def _render_decision_tab(state, record) -> None:
-    st.markdown("**Why this invoice is in its current state**")
-    st.write(decision_summary(state))
-
+def _render_actions(state) -> None:
     if can_approve_or_reject(state.final_status):
-        st.markdown("**Your decision**")
         preview = mock_payment_preview(state)
         if preview:
             st.info(preview)
@@ -471,7 +524,7 @@ def _render_decision_tab(state, record) -> None:
             try:
                 paid_state, mock_log = approve_held_invoice(state.run_id)
                 st.session_state["selected_run_id"] = paid_state.run_id
-                st.session_state["queue_filter"] = "paid"
+                st.session_state["pending_queue_filter"] = "paid"
                 st.session_state["flash"] = mock_log or paid_state.payment.detail
                 st.rerun()
             except ReviewError as exc:
@@ -479,10 +532,9 @@ def _render_decision_tab(state, record) -> None:
                 st.rerun()
         if reject_col.button("Reject", width="stretch"):
             try:
-                reject_reason = reason.strip() or "Human VP rejected the flagged invoice."
-                rejected = reject_held_invoice(state.run_id, reason=reject_reason)
+                rejected = reject_held_invoice(state.run_id, reason=reason.strip() or "Human VP rejected the flagged invoice.")
                 st.session_state["selected_run_id"] = rejected.run_id
-                st.session_state["queue_filter"] = "rejected"
+                st.session_state["pending_queue_filter"] = "rejected"
                 st.session_state["flash"] = "You rejected this invoice. It was not paid."
                 st.rerun()
             except ReviewError as exc:
@@ -491,202 +543,37 @@ def _render_decision_tab(state, record) -> None:
     elif state.final_status in {"rejected", "failed", "duplicate"}:
         st.caption("This invoice cannot be paid from the dashboard.")
 
-    if state.info_request is not None:
-        st.markdown("**Your next action: vendor follow-up**")
-        st.write(f"Recipient: {state.info_request.to}")
-        st.write(f"Subject: {state.info_request.subject}")
-        missing = ", ".join(state.info_request.missing_fields) if state.info_request.missing_fields else "—"
-        st.write(f"Missing fields: {missing}")
-        st.code(state.info_request.body, language=None)
-        draft = export_email_draft(state)
-        action_col, download_col = st.columns(2)
-        if draft:
-            download_col.download_button(
-                "Download email draft",
-                data=draft,
-                file_name=f"{state.invoice.invoice_number or state.run_id}_vendor_email.txt",
-                mime="text/plain",
-                width="stretch",
-            )
-        if vendor_request_recorded(state):
-            st.success("Vendor information request recorded as sent. No email left this machine.")
-        elif can_send_vendor_request(state):
-            if action_col.button("Record simulated send", type="primary", width="stretch"):
-                try:
-                    send_vendor_info_request(state.run_id)
-                    st.session_state["selected_run_id"] = state.run_id
-                    st.session_state["flash"] = "Vendor email recorded as sent. No email left this machine."
-                    st.rerun()
-                except ReviewError as exc:
-                    st.session_state["error"] = str(exc)
-                    st.rerun()
-            st.caption("Sending is simulated. No email leaves this machine.")
-
-    if state.validation is None:
-        st.write("Validation did not run.")
-    else:
-        blocking = [issue for issue in state.validation.issues if issue.severity == "blocking"]
-        warnings = [issue for issue in state.validation.issues if issue.severity == "warning"]
-        st.markdown("**Validation**")
-        st.write("Passed" if state.validation.passed else "Failed")
-        if state.validation.usd_equivalent is not None:
-            st.write(f"USD equivalent: {format_money(state.validation.usd_equivalent, 'USD')}")
-        if blocking:
-            st.markdown("Blocking issues")
-            for issue in blocking:
-                st.error(issue.message)
-        if warnings:
-            st.markdown("Warnings")
-            for issue in warnings:
-                st.warning(issue.message)
-        if not blocking and not warnings:
-            st.write("No validation issues were recorded.")
-
-    if state.fx is not None and (
-        state.final_status == "pending_vp_fx_review" or state.fx.base_currency != state.fx.quote_currency
-    ):
-        st.markdown("**FX conversion for review**")
-        fx_cols = st.columns(4)
-        fx_cols[0].markdown(f"**Original amount**  \n{format_money(state.fx.original_amount, state.fx.base_currency)}")
-        fx_cols[1].markdown(f"**Proposed rate**  \n{state.fx.rate} {state.fx.base_currency}/{state.fx.quote_currency}")
-        fx_cols[2].markdown(f"**Converted amount**  \n{format_money(state.fx.converted_amount, state.fx.quote_currency)}")
-        fx_cols[3].markdown(f"**Source and date**  \n{state.fx.source} · {state.fx.as_of_date}")
-
-    st.markdown("**VP agent decision**")
-    if state.approval is None:
-        st.write("The VP agent did not review this invoice.")
-    else:
-        st.write(state.approval.decision.replace("_", " "))
-        st.write(state.approval.rationale)
-        if state.approval.scrutiny_applied:
-            st.caption("Extra scrutiny was applied.")
-
-    st.markdown("**Critique**")
-    if state.critique is None:
-        st.write("Critique did not run.")
-    else:
-        st.write(state.critique.verdict)
-        for issue in state.critique.issues:
-            st.write(f"- {issue}")
-
-    mock_line = mock_payment_line(record, state)
-    if mock_line:
-        st.markdown("**Payment confirmation**")
-        st.code(mock_line, language=None)
-    elif state.payment is not None and state.final_status not in {"pending_vp_review", "pending_vp_fx_review", "needs_info"}:
-        st.markdown("**Payment result**")
-        st.write(state.payment.detail)
-
-
-def _render_details_tab(state) -> None:
-    invoice = state.invoice
-    source_col, extracted_col = st.columns(2)
-    with source_col:
-        st.markdown("**Persisted source text**")
-        if state.raw_text:
-            st.code(state.raw_text, language=None)
-            if invoice is not None and invoice.source_format == "pdf":
-                st.caption("PDF review shows extracted text. This dashboard does not display PDF page images.")
-        else:
-            st.write("No source text was persisted for this run.")
-    with extracted_col:
-        st.markdown("**Extracted fields**")
-        if invoice is None:
-            st.write("No invoice was extracted.")
-        else:
-            st.write(f"Invoice number: {_safe_text(invoice.invoice_number)}")
-            st.write(f"Vendor: {_safe_text(invoice.vendor)}")
-            st.write(f"Invoice date: {format_date(invoice.invoice_date)}")
-            st.write(f"Due date: {format_date(invoice.due_date)}")
-            st.write(f"Currency: {_safe_text(invoice.currency)}")
-            st.write(f"Subtotal: {format_money(invoice.subtotal, invoice.currency)}")
-            st.write(f"Tax: {format_money(invoice.tax_amount, invoice.currency)}")
-            st.write(f"Shipping: {format_money(invoice.shipping, invoice.currency)}")
-            st.write(f"Total: {format_money(invoice.total, invoice.currency)}")
-            st.write(f"Payment terms: {_safe_text(invoice.payment_terms)}")
-            if invoice.notes:
-                st.write("Notes")
-                st.code(invoice.notes, language=None)
-
-    if invoice is not None:
-        st.markdown("**Line items**")
-        if invoice.line_items:
-            st.dataframe(
-                [
-                    {
-                        "Source item": item.raw_item,
-                        "Normalized item": item.item or "—",
-                        "Quantity": "—" if item.quantity is None else str(item.quantity),
-                        "Unit price": "—" if item.unit_price is None else str(item.unit_price),
-                        "Line total": "—" if item.line_total is None else str(item.line_total),
-                    }
-                    for item in invoice.line_items
-                ],
-                width="stretch",
-                hide_index=True,
-            )
-        else:
-            st.write("No line items were extracted.")
-
-        missing = missing_fields(state)
-        st.markdown("**Missing fields**")
-        st.write(", ".join(missing) if missing else "None recorded.")
-
-        st.markdown("**Field provenance**")
-        if invoice.field_provenance:
-            st.dataframe(
-                [{"Field": field, "Provenance": provenance} for field, provenance in invoice.field_provenance.items()],
-                width="stretch",
-                hide_index=True,
-            )
-        else:
-            st.write("No field provenance was recorded.")
-
-        if invoice.warnings:
-            st.markdown("**Parser warnings**")
-            for warning in invoice.warnings:
-                st.warning(warning)
-
-
-def _render_activity_tab(state) -> None:
-    st.markdown("**Recorded events**")
-    if not state.audit_events:
-        st.write("No audit events were recorded for this run.")
-    else:
-        for index, event in enumerate(state.audit_events, start=1):
-            stage = event.get("stage") or "event"
-            message = event.get("message") or ""
-            extras = {
-                key: value
-                for key, value in event.items()
-                if key not in {"stage", "message"} and value not in (None, "", [], {})
-            }
-            st.write(f"{index}. {stage}: {message}")
-            if extras:
-                st.caption(", ".join(f"{key}={value}" for key, value in extras.items()))
-
-    skipped = skipped_stages(state)
-    st.markdown("**Stages that did not run**")
-    if skipped:
-        for label in skipped:
-            st.write(f"- {label} did not run.")
-    else:
-        st.write("Every tracked workflow stage recorded an event.")
-
-    with st.expander("Technical tool-call details"):
-        if not state.llm_traces:
-            st.write("No model or parser traces were recorded.")
-        else:
-            for trace in state.llm_traces:
-                st.write(
-                    f"{trace.get('stage', 'stage')} · {trace.get('provider', 'unknown')} · {trace.get('model', 'unknown')}"
-                )
-                tools = trace.get("tools") or []
-                if tools:
-                    st.code(str(tools), language=None)
-                raw = trace.get("raw_response")
-                if raw:
-                    st.code(str(raw), language=None)
+    if state.info_request is None:
+        return
+    st.markdown("**Vendor information request**")
+    st.write(f"Recipient: {state.info_request.to}")
+    st.write(f"Subject: {state.info_request.subject}")
+    missing = ", ".join(state.info_request.missing_fields) if state.info_request.missing_fields else "—"
+    st.write(f"Missing fields: {missing}")
+    st.code(state.info_request.body, language=None)
+    draft = export_email_draft(state)
+    action_col, download_col = st.columns(2)
+    if draft:
+        download_col.download_button(
+            "Download email draft",
+            data=draft,
+            file_name=f"{(state.invoice.invoice_number if state.invoice else None) or state.run_id}_vendor_email.txt",
+            mime="text/plain",
+            width="stretch",
+        )
+    if vendor_request_recorded(state):
+        st.success("Vendor information request recorded as sent. No email left this machine.")
+    elif can_send_vendor_request(state):
+        if action_col.button("Record simulated send", type="primary", width="stretch"):
+            try:
+                send_vendor_info_request(state.run_id)
+                st.session_state["selected_run_id"] = state.run_id
+                st.session_state["flash"] = "Vendor email recorded as sent. No email left this machine."
+                st.rerun()
+            except ReviewError as exc:
+                st.session_state["error"] = str(exc)
+                st.rerun()
+        st.caption("Sending is simulated. No email leaves this machine.")
 
 
 def _render_review(selected_run_id: str) -> None:
@@ -698,48 +585,144 @@ def _render_review(selected_run_id: str) -> None:
 
     invoice = state.invoice
     identity = invoice.invoice_number if invoice and invoice.invoice_number else source_name(state.invoice_path)
-    st.markdown('<div class="section-kicker">Step 3</div>', unsafe_allow_html=True)
-    st.subheader("Review the selected invoice")
-    st.markdown('<div class="review-identity">', unsafe_allow_html=True)
-    st.markdown(f"### {html.escape(identity)}", unsafe_allow_html=True)
-    st.markdown(_status_badge(state.final_status), unsafe_allow_html=True)
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    identity_fields = [
-        ("Vendor", _safe_text(None if invoice is None else invoice.vendor)),
-        ("Amount", format_money(None if invoice is None else invoice.total, None if invoice is None else invoice.currency)),
-        ("Due date", format_date(None if invoice is None else invoice.due_date)),
-        ("Source", source_name(state.invoice_path)),
-    ]
-    identity_html = "".join(
+    usd_equivalent = usd_equivalent_for_state(state)
+    st.markdown('<div class="section-title">Selected invoice details</div>', unsafe_allow_html=True)
+    st.markdown(
         (
-            '<div>'
-            f'<div class="identity-label">{html.escape(label)}</div>'
-            f'<div class="identity-value">{html.escape(value)}</div>'
-            "</div>"
+            '<div class="detail-card">'
+            f'<div>{status_badge(state.final_status)}</div>'
+            f'<div class="identity-label" style="margin-top:0.7rem;">{html.escape(identity)}</div>'
+            f'<div class="detail-amount">{html.escape(format_money(None if invoice is None else invoice.total, None if invoice is None else invoice.currency))}</div>'
+            f'<div class="detail-usd">USD equivalent: {html.escape("Unavailable" if usd_equivalent is None else format_usd(usd_equivalent))}</div>'
+            '<div class="identity-grid">'
+            f'<div><div class="identity-label">Vendor</div><div class="identity-value">{html.escape(_safe_text(None if invoice is None else invoice.vendor))}</div></div>'
+            f'<div><div class="identity-label">Due date</div><div class="identity-value">{html.escape(format_date(None if invoice is None else invoice.due_date))}</div></div>'
+            f'<div><div class="identity-label">Invoice date</div><div class="identity-value">{html.escape(format_date(None if invoice is None else invoice.invoice_date))}</div></div>'
+            f'<div><div class="identity-label">Source</div><div class="identity-value">{html.escape(source_name(state.invoice_path))}</div></div>'
+            "</div></div>"
+        ),
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(timeline(workflow_timeline(state)), unsafe_allow_html=True)
+
+    left, right = st.columns([1.35, 1])
+    with left:
+        st.markdown("**Decision summary**")
+        st.write(decision_summary(state))
+        st.markdown("**Validation findings**")
+        if state.validation is None:
+            st.write("Validation did not run.")
+        else:
+            st.write("Passed" if state.validation.passed else "Failed")
+            blocking = [issue for issue in state.validation.issues if issue.severity == "blocking"]
+            warnings = [issue for issue in state.validation.issues if issue.severity == "warning"]
+            for issue in blocking:
+                st.error(issue.message)
+            for issue in warnings:
+                st.warning(issue.message)
+            if not blocking and not warnings:
+                st.write("No validation issues were recorded.")
+        if state.fx is not None and (state.final_status == "pending_vp_fx_review" or state.fx.base_currency != state.fx.quote_currency):
+            st.markdown("**FX conversion**")
+            st.write(
+                f"{format_money(state.fx.original_amount, state.fx.base_currency)} × {state.fx.rate} = "
+                f"{format_money(state.fx.converted_amount, state.fx.quote_currency)}"
+            )
+            st.caption(f"{state.fx.source} · {state.fx.as_of_date}")
+        st.markdown("**Approval agent recommendation**")
+        if state.approval is None:
+            st.write("The VP agent did not review this invoice.")
+        else:
+            st.write(state.approval.decision.replace("_", " "))
+            st.write(state.approval.rationale)
+        st.markdown("**Critique findings**")
+        if state.critique is None:
+            st.write("Critique did not run.")
+        else:
+            st.write(state.critique.verdict)
+            for issue in state.critique.issues:
+                st.write(f"- {issue}")
+
+        st.markdown("**Line items**")
+        if invoice is None or not invoice.line_items:
+            st.write("No line items were extracted.")
+        else:
+            st.dataframe(
+                [
+                    {
+                        "Item": item.item or item.raw_item,
+                        "Quantity": "—" if item.quantity is None else str(item.quantity),
+                        "Unit price": "—" if item.unit_price is None else str(item.unit_price),
+                        "Line total": "—" if item.line_total is None else str(item.line_total),
+                    }
+                    for item in invoice.line_items
+                ],
+                width="stretch",
+                hide_index=True,
+            )
+
+    with right:
+        st.markdown("**Review actions**")
+        _render_actions(state)
+        mock_line = mock_payment_line(record, state)
+        if mock_line:
+            st.markdown("**Payment confirmation**")
+            st.code(mock_line, language=None)
+        st.download_button(
+            "Export run evidence JSON",
+            data=export_run_evidence(record, state),
+            file_name=f"{identity}_evidence.json",
+            mime="application/json",
         )
-        for label, value in identity_fields
-    )
-    st.markdown(f'<div class="identity-grid">{identity_html}</div>', unsafe_allow_html=True)
 
-    st.download_button(
-        "Export run evidence JSON",
-        data=export_run_evidence(record, state),
-        file_name=f"{identity}_evidence.json",
-        mime="application/json",
-    )
-
-    decision_tab, details_tab, activity_tab = st.tabs(["Decision and action", "Invoice details", "Activity"])
-    with decision_tab:
-        _render_decision_tab(state, record)
+    details_tab, activity_tab = st.tabs(["Invoice details", "Activity"])
     with details_tab:
-        _render_details_tab(state)
+        source_col, extracted_col = st.columns(2)
+        with source_col:
+            st.markdown("**Persisted source text**")
+            if state.raw_text:
+                st.code(state.raw_text, language=None)
+                if invoice is not None and invoice.source_format == "pdf":
+                    st.caption("PDF review shows extracted text. This dashboard does not display PDF page images.")
+            else:
+                st.write("No source text was persisted for this run.")
+        with extracted_col:
+            st.markdown("**Extracted fields**")
+            if invoice is None:
+                st.write("No invoice was extracted.")
+            else:
+                st.write(f"Invoice number: {_safe_text(invoice.invoice_number)}")
+                st.write(f"Currency: {_safe_text(invoice.currency)}")
+                st.write(f"Subtotal: {format_money(invoice.subtotal, invoice.currency)}")
+                st.write(f"Tax: {format_money(invoice.tax_amount, invoice.currency)}")
+                st.write(f"Total: {format_money(invoice.total, invoice.currency)}")
+                missing = missing_fields(state)
+                st.write(f"Missing fields: {', '.join(missing) if missing else 'None recorded.'}")
+                if invoice.field_provenance:
+                    st.dataframe(
+                        [{"Field": field, "Provenance": provenance} for field, provenance in invoice.field_provenance.items()],
+                        width="stretch",
+                        hide_index=True,
+                    )
     with activity_tab:
-        _render_activity_tab(state)
+        if not state.audit_events:
+            st.write("No audit events were recorded for this run.")
+        for index, event in enumerate(state.audit_events, start=1):
+            st.write(f"{index}. {event.get('stage') or 'event'}: {event.get('message') or ''}")
+        with st.expander("Technical tool-call details"):
+            if not state.llm_traces:
+                st.write("No model or parser traces were recorded.")
+            for trace in state.llm_traces:
+                st.write(f"{trace.get('stage', 'stage')} · {trace.get('provider', 'unknown')} · {trace.get('model', 'unknown')}")
+                if trace.get("tools"):
+                    st.code(str(trace.get("tools")), language=None)
+                if trace.get("raw_response"):
+                    st.code(str(trace.get("raw_response")), language=None)
 
 
 def render() -> None:
-    st.set_page_config(page_title="Human Review Dashboard", layout="wide")
+    st.set_page_config(page_title="Accounts Payable", layout="wide")
     st.markdown(APP_CSS, unsafe_allow_html=True)
     init_inventory()
     init_payments()
@@ -762,7 +745,10 @@ def render() -> None:
             st.rerun()
 
     rows = _load_queue_rows()
-    if "queue_filter" not in st.session_state or not st.session_state.get("queue_filter_initialized"):
+    if pending_filter := st.session_state.pop("pending_queue_filter", None):
+        st.session_state["queue_filter"] = pending_filter
+        st.session_state["queue_filter_initialized"] = True
+    elif "queue_filter" not in st.session_state or not st.session_state.get("queue_filter_initialized"):
         has_attention = any(row.get("status") in ATTENTION_STATUSES for row in rows)
         st.session_state["queue_filter"] = "needs_attention" if has_attention else "all"
         st.session_state["queue_filter_initialized"] = True
@@ -773,7 +759,7 @@ def render() -> None:
     if error := st.session_state.pop("error", None):
         st.error(error)
 
-    _render_metrics(rows)
+    _render_overview(rows)
     _visible, selected_run_id = _render_queue(rows)
     if selected_run_id:
         _render_review(selected_run_id)

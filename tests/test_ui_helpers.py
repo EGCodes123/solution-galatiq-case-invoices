@@ -28,6 +28,8 @@ from ui.helpers import (
     export_queue_csv,
     export_run_evidence,
     filter_queue,
+    format_usd,
+    latest_invoice_rows,
     mock_payment_preview,
     overview_metrics,
     paid_usd_total,
@@ -139,16 +141,21 @@ def test_paid_usd_summary_does_not_mix_currencies(isolated_dbs):
             _state(run_id="run-fx", invoice=eur_invoice, invoice_path="invoice_1014.xml"),
         ),
         queue_row(
-            _record(_state(run_id="run-hold", final_status="pending_vp_fx_review")),
-            _state(run_id="run-hold", final_status="pending_vp_fx_review"),
+            _record(_state(run_id="run-hold", invoice=_invoice(invoice_number="INV-HOLD"), final_status="pending_vp_fx_review")),
+            _state(
+                run_id="run-hold",
+                invoice=_invoice(invoice_number="INV-HOLD"),
+                final_status="pending_vp_fx_review",
+                validation=None,
+            ),
         ),
         queue_row(
-            _record(_state(run_id="run-info", final_status="needs_info")),
-            _state(run_id="run-info", final_status="needs_info"),
+            _record(_state(run_id="run-info", invoice=_invoice(invoice_number="INV-INFO"), final_status="needs_info")),
+            _state(run_id="run-info", invoice=_invoice(invoice_number="INV-INFO"), final_status="needs_info"),
         ),
         queue_row(
-            _record(_state(run_id="run-rej", final_status="rejected")),
-            _state(run_id="run-rej", final_status="rejected"),
+            _record(_state(run_id="run-rej", invoice=_invoice(invoice_number="INV-REJ"), final_status="rejected")),
+            _state(run_id="run-rej", invoice=_invoice(invoice_number="INV-REJ"), final_status="rejected"),
         ),
     ]
     metrics = overview_metrics(rows, payments)
@@ -156,7 +163,37 @@ def test_paid_usd_summary_does_not_mix_currencies(isolated_dbs):
     assert metrics["awaiting_approval"] == 1
     assert metrics["rejected"] == 1
     assert metrics["awaiting_vendor_info"] == 1
+    assert metrics["awaiting_approval_usd"] == Decimal("5000.00")
+    assert metrics["rejected_usd"] == Decimal("5000.00")
+    assert metrics["awaiting_vendor_info_usd"] == Decimal("5000.00")
     assert paid_usd_total(payments) == Decimal("10153.75")
+
+
+def test_format_usd_uses_separators_and_two_decimals():
+    assert format_usd(Decimal("10153.75")) == "$10,153.75"
+    assert format_usd(None) == "—"
+
+
+def test_latest_invoice_rows_avoids_double_counting():
+    first = queue_row(_record(_state(run_id="run-old")), _state(run_id="run-old"))
+    second = queue_row(_record(_state(run_id="run-new", final_status="rejected")), _state(run_id="run-new", final_status="rejected"))
+    latest = latest_invoice_rows([second, first])
+    assert [row["run_id"] for row in latest] == ["run-new"]
+
+
+def test_unknown_fx_is_not_treated_as_zero():
+    foreign = _state(
+        run_id="run-foreign",
+        invoice=_invoice(invoice_number="INV-EUR", currency="EUR", total=Decimal("100.00")),
+        final_status="pending_vp_fx_review",
+    )
+    row = queue_row(_record(foreign), foreign)
+    assert row["usd_equivalent"] is None
+    assert row["usd_label"] == "Unavailable"
+    metrics = overview_metrics([row])
+    assert metrics["awaiting_approval_usd"] == Decimal("0")
+    assert metrics["awaiting_approval_unknown"] == 1
+    assert metrics["awaiting_approval"] == 1
 
 
 def test_upload_validation_and_safe_storage(tmp_path: Path):
@@ -242,8 +279,8 @@ def test_action_helpers_for_paid_rejected_held_and_needs_info():
     assert not can_approve_or_reject(paid.final_status)
     assert not can_approve_or_reject(rejected.final_status)
     assert can_approve_or_reject(held.final_status)
-    assert "11250.00 USD" in (mock_payment_preview(held) or "")
-    assert "5153.75 USD" in (mock_payment_preview(fx_held) or "")
+    assert "11,250.00 USD" in (mock_payment_preview(held) or "")
+    assert "5,153.75 USD" in (mock_payment_preview(fx_held) or "")
     assert mock_payment_preview(rejected) is None
     assert "cannot" not in decision_summary(paid).lower()
     assert "Stock shortage" in decision_summary(rejected)
@@ -283,8 +320,9 @@ def _run_app(monkeypatch) -> AppTest:
 def test_dashboard_empty_state(isolated_dbs, monkeypatch):
     app = _run_app(monkeypatch)
     assert not app.exception
-    assert any("Human Review Dashboard" in str(item.value) for item in app.title)
-    assert any("No invoices have been processed yet" in str(item.value) for item in app.info)
+    titles = [str(item.value) for item in app.title] + [str(item.value) for item in app.markdown]
+    assert any("Accounts Payable" in value for value in titles)
+    assert any("No invoices have been processed yet" in str(item.value) for item in app.markdown)
 
 
 def test_dashboard_shows_rejected_invoice_without_pay_action(isolated_dbs, monkeypatch):
@@ -322,9 +360,41 @@ def test_dashboard_held_invoice_shows_approval_actions(isolated_dbs, monkeypatch
     assert "Approve and pay" in labels
     assert "Reject" in labels
     info_text = " ".join(str(item.value) for item in app.info)
-    assert "11250" in info_text
+    assert "11250" in info_text.replace(",", "")
     paid, _mock_log = approve_held_invoice(held.run_id)
     assert paid.final_status == "paid"
+
+
+def test_dashboard_reject_with_reason_does_not_crash(isolated_dbs, monkeypatch):
+    def approve(state):
+        state.approval_attempts += 1
+        state.approval = ApprovalDecision(
+            decision="approve",
+            rationale="High-value invoice reviewed with extra scrutiny.",
+            scrutiny_applied=True,
+        )
+        return state
+
+    def accept(state):
+        state.critique = CritiqueResult(verdict="accept")
+        return state
+
+    monkeypatch.setattr("graph.run_approval", approve)
+    monkeypatch.setattr("graph.run_critique", accept)
+    held = process_invoice(str(DEMO / "invoice_high_value.json"), as_of=AS_OF)
+    save_run(held)
+    app = _run_app(monkeypatch)
+    reason = next(item for item in app.text_input if item.label == "Optional rejection reason")
+    reason.set_value("Amount is too high for this cycle.")
+    reject = next(item for item in app.button if item.label == "Reject")
+    reject.click().run()
+    assert not app.exception
+    markdown = " ".join(str(item.value) for item in app.markdown)
+    captions = " ".join(str(item.value) for item in app.caption)
+    success = " ".join(str(item.value) for item in app.success)
+    assert "Rejected" in markdown
+    assert "cannot be paid from the dashboard" in captions
+    assert "You rejected this invoice" in success
 
 
 def test_dashboard_needs_info_shows_recorded_send_state(isolated_dbs, tmp_path: Path, monkeypatch):

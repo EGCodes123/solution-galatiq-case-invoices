@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 VENV_DIR = ROOT / ".venv"
-VENV_PYTHON = VENV_DIR / "bin" / "python"
+VENV_PYTHON = VENV_DIR / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 REQUIREMENTS = ROOT / "requirements.txt"
 DEPS_MARKER = VENV_DIR / ".deps_installed"
 ENV_FILE = ROOT / ".env"
@@ -18,7 +18,7 @@ ENV_EXAMPLE = ROOT / ".env.example"
 
 
 def _host_python() -> str:
-    for name in ("python3.11", "python3.12", "python3.13", "python3"):
+    for name in ("python3.11", "python3.12", "python3.13", "python3", "python"):
         found = shutil.which(name)
         if found:
             return found
