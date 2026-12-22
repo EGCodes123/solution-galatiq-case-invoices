@@ -26,7 +26,7 @@ The assignment does not include Acme's live ledger, so the proof below is from t
 |---|---|---|---|
 | 30% error rate | Invalid invoices are paid | Validation blocks stock, unknown-item, and integrity failures before payment | INV-1002 is flagged for 20 GadgetX vs 5 in stock. INV-1003 is flagged for FakeItem at 0 stock. INV-1008 and INV-1016 are flagged for unknown items. INV-1009 is flagged for a negative quantity. INV-1001, INV-1004, and INV-1006 pass. |
 | $2M/year leakage | Duplicate or unreviewed payments | Duplicate invoice+vendor payments are blocked. Invoices over $10,000 and foreign-currency invoices cannot auto-pay | High-value demo `INV-2004` is held for VP approval. `INV-1014` is held for FX review. Payment runs only after the gate or a human VP action. |
-| 5-day delays | VP review lives in email | The dashboard shows the queue, flag rationale, agent decision, and critique in one place | `python3 ui/app.py` opens the VP dashboard. A VP can approve, reject, or send a vendor information request without leaving the run. |
+| 5-day delays | VP review lives in email | The dashboard shows the queue, flag rationale, agent decision, and critique in one place | `python3 ui/app.py` opens the Human Review Dashboard. A VP can search the queue, approve or reject held invoices, and record a vendor information request without leaving the run. |
 | Missing invoice data | Staff chase vendors ad hoc | Recoverable missing fields produce a vendor email draft | `data/demo/invoice_missing_vendor.json` drafts the request. The dashboard can record the send locally. |
 | Weak audit trail | Hard to explain why an invoice was paid or rejected | Every run stores validation, rationale, critique, and payment result | `--trace` and the dashboard show the same persisted run from `payments.db`. |
 
@@ -99,7 +99,7 @@ rm -f inventory.db payments.db
 python3 db.py
 ```
 
-The dashboard also has **Reset scenario**. Confirm the checkbox, then click the button to restore starting inventory and clear the queue.
+The dashboard also has **Reset scenario** in the sidebar. Confirm the checkbox, then click the button to restore starting inventory and clear the queue.
 
 ## Test
 
@@ -140,7 +140,8 @@ The default test suite does not make paid model calls. Graph tests that would re
 │   ├── payment_api.py             Mock payment API
 │   ├── fx.py                      Local FX lookup and conversion
 │   └── reporting.py               CLI logs, --trace output, and --show-db snapshot
-├── ui/app.py                      Streamlit VP dashboard
+├── ui/app.py                      Streamlit Human Review Dashboard
+├── ui/helpers.py                  Queue, summary, upload, and export helpers
 ├── system_prompts/                Runtime system prompts
 │   ├── approval.md
 │   ├── critique.md
@@ -330,7 +331,35 @@ The LLM cannot invent missing vendor data, override a hard validation failure, o
 - FX quotes come from the local SQLite table. The assignment runtime assumes no internet for external APIs
 - Non-USD invoices are flagged to the VP and held for human review. They are not auto-paid
 - Invoices over $10,000 USD equivalent are flagged, held, and shown on the dashboard with the rationale. The human VP approves or rejects them there
-- `python3 ui/app.py` opens the Streamlit VP dashboard. It is the human desk for flagged invoices, vendor follow-up, and completed runs
+- `python3 ui/app.py` opens the Streamlit Human Review Dashboard. It is the human desk for flagged invoices, vendor follow-up, and completed runs
+
+## UI/UX and Above/Beyond
+
+The dashboard is an accounts-payable workspace named **Human Review Dashboard**. The header states the next task, overview metrics come from persisted runs and the payment ledger, and a short note says payments and vendor emails are simulated locally. The page is organized as add an invoice, choose an invoice, then review and act.
+
+The queue supports search by invoice number, vendor, or filename, plus filters for all invoices, invoices that need attention, paid invoices, and rejected invoices. Each row shows vendor, amount and currency, status, due date, and source. Selection stays on the same run across reruns and filters. After processing or a human decision, the dashboard opens that invoice and switches the filter so the outcome is easy to find.
+
+The review pane is split into Decision, Invoice details, and Activity:
+
+- Decision explains why the invoice was paid, rejected, held, or waiting for vendor information. Blocking validation failures are separated from warnings. FX review shows the original amount, proposed rate, converted USD amount, source, and date together. Eligible invoices show the mock payment amount before approval. Rejected, failed, and duplicate invoices cannot be paid from the interface.
+- Invoice details show persisted source text beside extracted fields, line items, missing fields, and field provenance. Untrusted invoice text is rendered as code. PDF review shows extracted text only.
+- Activity lists the recorded audit events, including retries and human decisions, and names workflow stages that never ran. Tool-call traces stay in an optional expander.
+
+Above/Beyond additions:
+
+- Local upload accepts TXT, PDF, JSON, CSV, and XML, enforces a 2 MB limit, sanitizes filenames, and stores files under `output/uploads`. Processing starts only when Process is clicked. Sample scenarios remain available.
+- The filtered queue can be exported as CSV with spreadsheet formula protection. The selected run can be exported as JSON evidence. An existing vendor email draft can be downloaded as text.
+- Vendor follow-up shows recipient, subject, body, and missing fields. Simulated sending uses the existing backend. After a send is recorded, the dashboard shows that state and does not offer another send click.
+
+Demonstration journey:
+
+1. Start the dashboard with `python3 ui/app.py`.
+2. Process `Clean invoice · should pay` and confirm it appears as Paid, with the USD amount added to the paid total.
+3. Process `Stock shortage · should reject` and confirm the Decision tab shows the blocking stock issue and no pay action.
+4. Process `Over $10,000 · needs your approval`, review the rationale, then approve or reject it. The mock payment amount is shown before approval.
+5. Process `Foreign currency · needs your approval` and review the FX conversion block before paying at the proposed rate.
+6. Process `Missing vendor · draft email`, download the draft, and record the simulated send. A second send is not offered after the event is recorded.
+7. Search the queue, export the filtered CSV, and export the selected run as JSON.
 
 ## Assumptions and trade-offs
 
@@ -354,3 +383,5 @@ The LLM cannot invent missing vendor data, override a hard validation failure, o
 - The local FX table is a fixed rate, not a live market or bank settlement rate. An external FX API would be used if the assignment allowed internet access
 - Foreign-currency invoices and invoices over $10,000 are held until a human VP approves or rejects them on the dashboard
 - Sample PDFs are text PDFs, not scanned images
+- The dashboard does not perform OCR or display PDF page images. Uploaded PDFs are reviewed from extracted text
+- Queue CSV, run JSON, and email-draft downloads are local files. They are not sent to another system
