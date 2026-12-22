@@ -26,7 +26,7 @@ The assignment does not include Acme's live ledger, so the proof below is from t
 |---|---|---|---|
 | 30% error rate | Invalid invoices are paid | Validation blocks stock, unknown-item, and integrity failures before payment | INV-1002 is flagged for 20 GadgetX vs 5 in stock. INV-1003 is flagged for FakeItem at 0 stock. INV-1008 and INV-1016 are flagged for unknown items. INV-1009 is flagged for a negative quantity. INV-1001, INV-1004, and INV-1006 pass. |
 | $2M/year leakage | Duplicate or unreviewed payments | Duplicate invoice+vendor payments are blocked. Invoices over $10,000 and foreign-currency invoices cannot auto-pay | High-value demo `INV-2004` is held for VP approval. `INV-1014` is held for FX review. Payment runs only after the gate or a human VP action. |
-| 5-day delays | VP review lives in email | The dashboard shows the queue, flag rationale, agent decision, and critique in one place | `python3 ui/app.py` opens the Human Review Dashboard. A VP can search the queue, approve or reject held invoices, and record a vendor information request without leaving the run. |
+| 5-day delays | VP review lives in email | The dashboard shows the queue, flag rationale, agent decision, and critique in one place | `./start` opens the Human Review Dashboard. A VP can search the queue, approve or reject held invoices, and record a vendor information request without leaving the run. |
 | Missing invoice data | Staff chase vendors ad hoc | Recoverable missing fields produce a vendor email draft | `data/demo/invoice_missing_vendor.json` drafts the request. The dashboard can record the send locally. |
 | Weak audit trail | Hard to explain why an invoice was paid or rejected | Every run stores validation, rationale, critique, and payment result | `--trace` and the dashboard show the same persisted run from `payments.db`. |
 
@@ -51,63 +51,16 @@ The system runs locally. Inventory, FX, payment, and vendor-email drafting stay 
 
 The assignment runtime says: assume no internet for external APIs, and simulate everything locally. That constraint is why FX uses a local SQLite table. If the task allowed external APIs, this solution would fetch a live market rate from an FX API such as Frankfurter or the ECB reference rates, then still hold the invoice for VP payment.
 
-## Setup
+## Setup and run
 
 ```bash
-python3 db.py
-python3 main.py --show-db
+./start
 ```
 
-The first run creates `.venv`, installs `requirements.txt`, and copies `.env.example` to `.env` if needed. `db.py` creates `inventory.db` and `payments.db` from the shared schema and seed data. The CLI and dashboard also initialize those databases if they are missing.
+The first run creates `.venv`, installs dependencies, and copies `.env.example` to `.env`. Add `XAI_API_KEY` or `GEMINI_API_KEY` to `.env`, then open the Human Review Dashboard.
 
-Edit `.env`:
-
-```bash
-# Assignment default: Grok via the xAI API
-XAI_API_KEY=your_xai_key
-# GROK_API_KEY=your_xai_key
-XAI_MODEL=grok-3
-LLM_MODE=live
-
-# Local testing fallback when no Grok key is available
-GEMINI_API_KEY=your_gemini_key
-LLM_MODE=gemini
-```
-
-`python` may be unavailable on macOS. Use `python3` or `./run`.
-
-## Run
-
-```bash
-python3 main.py --invoice_path=data/invoices/invoice_1001.txt
-python3 main.py --invoice_path=data/invoices/invoice_1001.txt --grok --trace
-python3 main.py --invoice_path=data/invoices/invoice_1001.txt --gemini --trace
-python3 main.py --invoice_path=data/demo/invoice_missing_vendor.json --gemini --trace
-python3 main.py --invoice_path=data/demo/invoice_high_value.json --gemini --trace
-python3 main.py --invoice_dir=data/invoices --gemini --trace
-python3 main.py --show-db
-python3 main.py --show-graph
-python3 ui/app.py
-```
-
-`--trace` prints extracted fields, validation results, model outputs, and any drafted vendor email.
-
-To reset local history:
-
-```bash
-rm -f inventory.db payments.db
-python3 db.py
-```
-
-The dashboard also has **Reset scenario** in the sidebar. Confirm the checkbox, then click the button to restore starting inventory and clear the queue.
-
-## Test
-
-```bash
-pytest
-```
-
-The default test suite does not make paid model calls. Graph tests that would reach approval are limited to validation-reject and payment-gate cases. The request-info and FX review tests stub the model calls. Tests use isolated temporary databases.
+CLI: `./run --invoice_path=data/invoices/invoice_1001.txt --gemini --trace`  
+Tests: `./start --test`
 
 ## Repository layout
 
@@ -122,6 +75,7 @@ The default test suite does not make paid model calls. Graph tests that would re
 ├── config.py                      Settings, paths, and API-key configuration
 ├── llm.py                         Model clients, prompt loading, and structured calls
 ├── bootstrap.py                   Creates .venv and installs dependencies
+├── start                          One-command dashboard launcher
 ├── run                            Shell launcher for python3 main.py
 ├── requirements.txt
 ├── pytest.ini
@@ -331,7 +285,7 @@ The LLM cannot invent missing vendor data, override a hard validation failure, o
 - FX quotes come from the local SQLite table. The assignment runtime assumes no internet for external APIs
 - Non-USD invoices are flagged to the VP and held for human review. They are not auto-paid
 - Invoices over $10,000 USD equivalent are flagged, held, and shown on the dashboard with the rationale. The human VP approves or rejects them there
-- `python3 ui/app.py` opens the Streamlit Human Review Dashboard. It is the human desk for flagged invoices, vendor follow-up, and completed runs
+- `./start` opens the Streamlit Human Review Dashboard. It is the human desk for flagged invoices, vendor follow-up, and completed runs
 
 ## UI/UX and Above/Beyond
 
@@ -353,7 +307,7 @@ Above/Beyond additions:
 
 Demonstration journey:
 
-1. Start the dashboard with `python3 ui/app.py`.
+1. Start the dashboard with `./start`.
 2. Process `Clean invoice · should pay` and confirm it appears as Paid, with the USD amount added to the paid total.
 3. Process `Stock shortage · should reject` and confirm the Decision tab shows the blocking stock issue and no pay action.
 4. Process `Over $10,000 · needs your approval`, review the rationale, then approve or reject it. The mock payment amount is shown before approval.
