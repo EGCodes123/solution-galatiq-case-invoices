@@ -1,6 +1,6 @@
 # Solution README
 
-This is the review entry point for the implemented invoice pipeline. The original assignment brief remains in [README.md](README.md).
+This is the review entry point for the implemented invoice pipeline. The same guide is the repository landing page in [README.md](README.md). The original assignment brief is in [ASSIGNMENT.md](ASSIGNMENT.md).
 
 ## Initial thoughts
 
@@ -113,8 +113,9 @@ The default test suite does not make paid model calls. Graph tests that would re
 
 ```text
 .
-├── README.md                      Original assignment brief
-├── SOLUTION_README.md             This review guide
+├── README.md                      Solution review guide and repository landing page
+├── SOLUTION_README.md             Same review guide
+├── ASSIGNMENT.md                  Original assignment brief
 ├── AGENTS.md                      Runtime and authority rules
 ├── main.py                        CLI
 ├── graph.py                       LangGraph construction, wrappers, and routing
