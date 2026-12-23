@@ -2,7 +2,7 @@
 
 This is the review entry point for the implemented invoice pipeline. The original assignment brief is in [CASE.md](CASE.md).
 
-## Initial thoughts
+## Business impact
 
 Acme does not have an invoice-parsing problem. It has a control problem. The brief says the company is losing **$2M/year**, with a **30% error rate** and **5-day** processing delays. Those losses come from three business failures:
 
@@ -12,11 +12,15 @@ Acme does not have an invoice-parsing problem. It has a control problem. The bri
 
 The useful product is a VP operating desk. Clean, low-risk invoices should move without ceremony. Anything that can lose money or create an audit gap should stop, show the rationale, and wait for a person.
 
-That is the design choice behind this solution:
+Each technical choice maps to one of those losses:
 
-- Deterministic checks catch the expensive mistakes before any model is asked for an opinion.
-- The VP agent and critique loop handle judgment, including extra scrutiny above $10,000.
-- The dashboard is where a human finishes the work: approve flagged invoices, reject them, inspect completed runs, and send vendor follow-ups.
+| Technical decision | Business impact |
+|---|---|
+| Deterministic validation before any model call | Stops the expensive mistakes that drive the 30% error rate: bad stock, unknown items, broken arithmetic, duplicates. Fraud language and paid-invoice revisions are held for a person |
+| VP approval plus a bounded critique loop | Catches weak or unsupported payment decisions before money moves |
+| Hold invoices over $10,000 and every non-USD invoice | Keeps high-risk payments behind a recorded human decision, which attacks leakage |
+| Dashboard queue, rationale, and review actions | Replaces email-chain VP review and shortens the 5-day delay |
+| Persist every run, critique, and payment result | Gives Acme an audit trail for why an invoice was paid, held, or rejected |
 
 ## How the solution addresses the pain points
 
@@ -25,12 +29,24 @@ The assignment does not include Acme's live ledger, so the proof below is from t
 | Pain point | What the business loses today | What this solution does | Proof in this repo |
 |---|---|---|---|
 | 30% error rate | Invalid invoices are paid | Validation blocks stock, unknown-item, and integrity failures before payment | INV-1002 is flagged for 20 GadgetX vs 5 in stock. INV-1003 is flagged for FakeItem at 0 stock. INV-1008 and INV-1016 are flagged for unknown items. INV-1009 is flagged for a negative quantity. INV-1001, INV-1004, and INV-1006 pass. |
-| $2M/year leakage | Duplicate or unreviewed payments | Duplicate invoice+vendor payments are blocked. Invoices over $10,000 and foreign-currency invoices cannot auto-pay | High-value demo `INV-2004` is held for VP approval. `INV-1014` is held for FX review. Payment runs only after the gate or a human VP action. |
+| $2M/year leakage | Duplicate or unreviewed payments | Duplicate invoice+vendor payments are blocked. Invoices over $10,000, foreign-currency invoices, fraud-language invoices, and revisions of paid invoices cannot auto-pay | High-value demo `INV-2004` is held for VP approval. `INV-1014` is held for FX review. Payment runs only after the gate or a human VP action. |
 | 5-day delays | VP review lives in email | The dashboard shows the queue, flag rationale, agent decision, and critique in one place | The Accounts Payable dashboard lets a VP search the queue, approve or reject held invoices, and record a vendor information request. |
 | Missing invoice data | Staff chase vendors ad hoc | Recoverable missing fields produce a vendor email draft | `data/demo/invoice_missing_vendor.json` drafts the request. The dashboard can record the send locally. |
 | Weak audit trail | Hard to explain why an invoice was paid or rejected | Every run stores validation, rationale, critique, and payment result | `--trace` and the dashboard show the same persisted run from `payments.db`. |
 
 The $2M, 30%, and 5-day figures are Acme's current-state numbers from the brief. This solution shows the control points that would attack those losses: stop bad invoices, shorten VP review, and keep payment behind a recorded decision.
+
+## Requirements addressed
+
+| Criterion | How this solution addresses it |
+|---|---|
+| Functionality | An invoice can be processed from the CLI or dashboard through ingest, validate, approve/critique or vendor follow-up, and pay, hold, reject, or needs-info. |
+| Code Quality | The pipeline is split into agents, tools, state, and persistence. `./start --test` runs the automated suite, including validation, payment gates, FX, dashboard helpers, and self-correction. Runs are logged and stored in `payments.db`. |
+| Agentic Sophistication | LangGraph orchestrates the agents. Approval, critique, and request-info use read-only tools and structured outputs. Critique can send a decision back for a second VP look. |
+| Shipping Mindset | The MVP is a local working system. Payment, FX, and vendor email are simulated. Live bank APIs, a mailbox, OCR, and cloud deployment were left out. |
+| Presentation | The business-impact table and pain-point table tie each control to error rate, leakage, delay, missing data, or auditability. |
+| Above/Beyond | Extra formats, FX review, vendor-email drafts, human VP actions, uploads, exports, demo invoices, and self-correction tests. The submission video walks through the same desk. |
+| UI/UX | The Accounts Payable dashboard shows the queue, status mix, decision rationale, critique history, and the actions a VP can actually take. |
 
 ## System design
 
@@ -41,10 +57,10 @@ The system processes one invoice file at a time through a local LangGraph workfl
 3. If only recoverable fields are missing, draft a vendor email and hold the invoice.
 4. Otherwise, if validation passed, prepare a local FX quote and run VP approval with a bounded critique loop.
 5. Auto-pay only clean USD invoices at or under $10,000 that pass the deterministic gate.
-6. Hold invoices over $10,000 and every non-USD invoice for human VP review on the Streamlit dashboard.
+6. Hold invoices over $10,000, every non-USD invoice, fraud-language invoices, and revisions of already-paid invoices for human VP review on the Streamlit dashboard.
 7. After the human VP approves, call `mock_payment`.
 
-The only loop is `approve -> critique -> approve`. The VP gets at most two looks. If the VP tries to approve an invoice that failed validation, the checker is forced to say `revise`, and payment still cannot happen.
+The only loop is `approve -> critique -> approve`. The VP gets at most two looks. If critique returns `revise` and a look remains, the second approval prompt includes the previous decision and the critique issues. The VP must address that feedback and either change the decision or justify keeping it. If critique still says `revise` after the second look, payment rejects the invoice. It is not paid. If the VP tries to approve an invoice that failed validation, or approves a scrutiny invoice without applying scrutiny, the checker is forced to say `revise`, and payment still cannot happen.
 
 Python owns parsing, stock math, arithmetic, duplicates, FX conversion, and payment authorization. The LLM owns vendor-email drafting, VP judgment, and critique. The LLM cannot invent missing vendor data, override a hard validation failure, or call `mock_payment`.
 
@@ -244,7 +260,21 @@ These bound tools are read-only. Payment, inventory updates, FX conversion, and 
 | `validate` | Inventory, quantity, arithmetic, duplicate, and missing-field checks | No | Direct Python and SQLite |
 | `request_info` | Draft a vendor email for recoverable missing fields and hold payment | Yes | Bound: `get_invoice_snapshot`, `get_validation_report` |
 | `approve` | Prepare the local FX quote, then VP approve / reject / needs_human_review | Yes | Bound: `get_invoice_snapshot`, `get_validation_report`, `get_payment_history`, `get_fx_quote` |
-| `critique` | Accept or revise the approval decision | Yes | Same four bound tools |
-| `pay` | Assignment payment stage. Clean USD invoices at or under $10,000 call `mock_payment`. Invoices over $10,000 and non-USD invoices are held for human review. Rejected invoices are logged with reasoning and are not paid | No | Direct Python |
+| `critique` | Accept or revise the approval decision against the same evidence | Yes | Same four bound tools |
+| `pay` | Assignment payment stage. Clean USD invoices at or under $10,000 call `mock_payment`. Invoices over $10,000, non-USD invoices, fraud-language invoices, and revisions of paid invoices are held for human review. Exact duplicates finish as `duplicate`. Rejected invoices are logged with reasoning and are not paid | No | Direct Python |
 
 Payment is not an LLM tool. FX preparation happens inside `approve` before the model runs. It is not a separate graph node.
+
+## Above and beyond
+
+The assignment asked for a working local prototype. This solution also includes the pieces a VP would need to review the work:
+
+- Submission video: a walkthrough of the Accounts Payable dashboard, sample invoice outcomes, human review actions, and the approve/critique trail.
+- Extra invoice formats beyond the brief's PDF and text examples: JSON, CSV, and XML.
+- Foreign-currency handling with a local FX quote and a human FX hold.
+- Vendor-email drafts for recoverable missing fields, with a simulated send recorded on the dashboard.
+- Human VP actions for high-value and FX invoices: approve and pay, pay at the proposed rate, or reject.
+- Dashboard uploads, queue search and filters, CSV export, run-evidence JSON, and email-draft download.
+- Demo invoices for the paths the 20 sample files do not cover: missing vendor and over $10,000.
+- Self-correction tests with mocked model responses, so the critique loop can be checked without an API key.
+- Approval and critique history on the terminal trace and dashboard when the loop takes a second look.
