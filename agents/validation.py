@@ -12,7 +12,7 @@ from tools.fx import resolve_fx_quote
 
 TOLERANCE = Decimal(AMOUNT_TOLERANCE)
 FRAUD_PATTERNS = ("urgent", "wire transfer", "pay immediately", "fraudster")
-RECOVERABLE_MISSING_CODES = {"missing_vendor", "missing_due_date", "missing_invoice_number"}
+RECOVERABLE_MISSING_CODES = {"missing_vendor", "missing_due_date", "missing_invoice_number", "missing_currency"}
 
 
 def run_validation(state: GraphState) -> GraphState:
@@ -47,6 +47,8 @@ def validate_invoice(
         issues.append(_block("missing_total", "Total amount is missing.", "total"))
     if invoice.due_date is None:
         issues.append(_block("missing_due_date", "Due date is missing or unparseable.", "due_date"))
+    if not invoice.currency:
+        issues.append(_block("missing_currency", "Currency is missing.", "currency"))
     if not invoice.line_items:
         issues.append(_block("missing_items", "No line items were extracted.", "line_items"))
 
@@ -95,22 +97,30 @@ def validate_invoice(
         issues.append(_warn("fraud_signals", "Invoice contains urgent or unusual payment language.", "notes"))
 
     usd_equivalent = _usd_equivalent(invoice, as_of, inventory_path)
-    currency = (invoice.currency or "USD").upper()
-    foreign_currency = currency != "USD"
-    requires_scrutiny = foreign_currency or bool(usd_equivalent is not None and usd_equivalent > SCRUTINY_THRESHOLD)
+    currency = (invoice.currency or "").upper()
+    foreign_currency = bool(currency) and currency != "USD"
+    fraud_signals = any(issue.code == "fraud_signals" for issue in issues)
+    duplicate = evaluate_duplicate(invoice, payments_path)
+    revision_after_payment = duplicate is not None and duplicate.status == "held"
+    requires_scrutiny = (
+        foreign_currency
+        or fraud_signals
+        or revision_after_payment
+        or bool(usd_equivalent is not None and usd_equivalent > SCRUTINY_THRESHOLD)
+    )
     if foreign_currency:
         issues.append(_warn("foreign_currency", f"Invoice currency is {currency} and must be reviewed by a VP and a human before payment.", "currency"))
     if usd_equivalent is not None and usd_equivalent > SCRUTINY_THRESHOLD:
         issues.append(_warn("high_value", f"USD equivalent {usd_equivalent} exceeds {SCRUTINY_THRESHOLD} and requires extra scrutiny.", "total"))
-
-    duplicate = evaluate_duplicate(invoice, payments_path)
-    if duplicate is not None:
-        issues.append(_block("duplicate_or_revision", duplicate.detail, "invoice_number"))
+    if duplicate is not None and duplicate.status == "duplicate":
+        issues.append(_block("duplicate", duplicate.detail, "invoice_number"))
+    elif revision_after_payment:
+        issues.append(_warn("revision_after_payment", duplicate.detail, "invoice_number"))
 
     blocking = [issue for issue in issues if issue.severity == "blocking"]
     passed = not blocking
     needs_info = bool(blocking) and all(issue.code in RECOVERABLE_MISSING_CODES for issue in blocking)
-    if any(issue.code == "fraud_signals" for issue in issues):
+    if fraud_signals:
         needs_info = False
     return ValidationReport(
         passed=passed,
@@ -126,9 +136,9 @@ def validate_invoice(
 
 
 def _usd_equivalent(invoice: Invoice, as_of, inventory_path: Path | None) -> Decimal | None:
-    if invoice.total is None:
+    if invoice.total is None or not invoice.currency:
         return None
-    currency = (invoice.currency or "USD").upper()
+    currency = invoice.currency.upper()
     if currency == "USD":
         return invoice.total
     quote = resolve_fx_quote(currency, "USD", as_of, inventory_path)

@@ -16,8 +16,10 @@ Agents communicate only through this state. Conditional edges read `validation.p
 | `extraction_attempts` | int | ingestion | Bounded self-correction counter |
 | `validation` | ValidationReport \| null | validation | Deterministic findings |
 | `info_request` | InfoRequest \| null | request_info | Draft vendor email for recoverable missing fields |
-| `approval` | ApprovalDecision \| null | approval | VP decision |
-| `critique` | CritiqueResult \| null | critique | Reflection result |
+| `approval` | ApprovalDecision \| null | approval | Latest VP decision |
+| `critique` | CritiqueResult \| null | critique | Latest reflection result |
+| `approval_history` | list[ApprovalDecision] | approval | Every VP decision in order, including the original |
+| `critique_history` | list[CritiqueResult] | critique | Every critique result in order |
 | `approval_attempts` | int | approval | Max 2 |
 | `fx` | FxQuote \| null | approve | Conversion quote prepared before VP review |
 | `payment` | PaymentResult \| null | payment | Ledger outcome |
@@ -42,7 +44,9 @@ Missing values stay null. Do not invent them.
 
 `passed`, `needs_info`, `issues[]` with `code`, `severity` (`blocking` \| `warning`), `message`, optional `field`, plus `aggregated_quantities`, `computed_subtotal`, `computed_total`, `stock_snapshot`.
 
-`needs_info` is true only when every blocking issue is a recoverable missing field such as vendor or due date. Hard failures such as unknown items, stock problems, negative quantities, arithmetic errors, fraud, or duplicates do not take this path.
+`needs_info` is true only when every blocking issue is a recoverable missing field such as vendor, due date, invoice number, or currency. Hard failures such as unknown items, stock problems, negative quantities, arithmetic errors, or exact duplicates do not take this path.
+
+Exact duplicates of a paid invoice are blocking and finish as `duplicate`. A revision that arrives after payment is a warning, requires scrutiny, and is held for human VP review. Fraud language is a warning, requires scrutiny, and is held for human VP review. Missing currency stays missing.
 
 ## InfoRequest
 
@@ -53,10 +57,14 @@ Missing values stay null. Do not invent them.
 `decision`: `approve` \| `reject` \| `needs_human_review`  
 `rationale`, `risk_flags`, `scrutiny_applied`
 
+On a retry, the approval agent receives the previous decision and the critique issues. It must address that feedback and either change the decision or justify keeping it.
+
 ## CritiqueResult
 
 `verdict`: `accept` \| `revise`  
 `issues`
+
+Critique evaluates the latest approval against the invoice evidence. A `revise` verdict sends the invoice back to approval while attempts remain. After the second attempt, an unresolved `revise` cannot be paid.
 
 ## FxQuote
 
@@ -64,7 +72,7 @@ Missing values stay null. Do not invent them.
 
 Non-USD invoices always set `requires_human_review=true`. The quote is shown to the VP and then held for a human. The pipeline does not auto-pay foreign-currency invoices.
 
-Invoices over 10000 USD equivalent also require extra scrutiny and are held for human VP approval on the dashboard.
+Invoices over 10000 USD equivalent also require extra scrutiny and are held for human VP approval on the dashboard. Fraud-language invoices and revisions of already-paid invoices are also held for human VP review. A held revision cannot be auto-paid, because the original invoice was already paid.
 
 ## PaymentResult
 

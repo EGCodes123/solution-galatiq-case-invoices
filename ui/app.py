@@ -636,6 +636,11 @@ def _render_review(selected_run_id: str) -> None:
         else:
             st.write(state.approval.decision.replace("_", " "))
             st.write(state.approval.rationale)
+            if len(state.approval_history) > 1:
+                with st.expander("Approval history"):
+                    for index, decision in enumerate(state.approval_history, start=1):
+                        st.write(f"{index}. {decision.decision.replace('_', ' ')}")
+                        st.caption(decision.rationale)
         st.markdown("**Critique findings**")
         if state.critique is None:
             st.write("Critique did not run.")
@@ -643,6 +648,12 @@ def _render_review(selected_run_id: str) -> None:
             st.write(state.critique.verdict)
             for issue in state.critique.issues:
                 st.write(f"- {issue}")
+            if len(state.critique_history) > 1:
+                with st.expander("Critique history"):
+                    for index, critique in enumerate(state.critique_history, start=1):
+                        st.write(f"{index}. {critique.verdict}")
+                        for issue in critique.issues:
+                            st.caption(issue)
 
         st.markdown("**Line items**")
         if invoice is None or not invoice.line_items:

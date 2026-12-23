@@ -80,6 +80,19 @@ def parse_amount(raw: str | int | float | Decimal | None) -> Decimal | None:
         return None
 
 
+def infer_currency(text: str | None, explicit: str | None = None) -> str | None:
+    if explicit:
+        return explicit.strip().upper() or None
+    haystack = text or ""
+    has_eur = bool(re.search(r"\bEUR\b|€", haystack, re.IGNORECASE))
+    has_usd = bool(re.search(r"\bUSD\b|\$", haystack))
+    if has_eur and not has_usd:
+        return "EUR"
+    if has_usd and not has_eur:
+        return "USD"
+    return None
+
+
 def parse_date(raw: str | None) -> date | None:
     if raw is None:
         return None
@@ -111,9 +124,7 @@ def finalize_invoice(invoice: Invoice) -> Invoice:
     provenance["due_date"] = "missing" if invoice.due_date is None else "parsed"
     provenance["total"] = "missing" if invoice.total is None else "parsed"
     if not invoice.currency:
-        invoice.currency = "USD"
-        provenance["currency"] = "normalized"
-        invoice.warnings.append("Currency missing; assumed USD.")
+        provenance["currency"] = "missing"
     else:
         invoice.currency = invoice.currency.upper()
         provenance["currency"] = "parsed"
@@ -184,7 +195,7 @@ def parse_csv_invoice(path: Path, raw_text: str) -> Invoice:
 
 
 def _parse_field_value(path: Path, rows: list[list[str]]) -> Invoice:
-    invoice = Invoice(source_path=str(path), source_format="csv", currency="USD")
+    invoice = Invoice(source_path=str(path), source_format="csv")
     current: dict[str, str] = {}
     items: list[LineItem] = []
 
@@ -224,14 +235,22 @@ def _parse_field_value(path: Path, rows: list[list[str]]) -> Invoice:
             invoice.total = parse_amount(value)
         elif field == "payment_terms":
             invoice.payment_terms = value
+        elif field == "currency":
+            invoice.currency = value
     flush_item()
     invoice.line_items = items
+    invoice.currency = infer_currency(None, invoice.currency) or infer_currency(
+        " ".join(f"{row[0]} {row[1]}" for row in rows if len(row) >= 2)
+    )
+    if invoice.currency is None:
+        invoice.currency = "USD"
+        invoice.warnings.append("CSV currency omitted; treated as USD.")
     return finalize_invoice(invoice)
 
 
 def _parse_tabular(path: Path, rows: list[list[str]]) -> Invoice:
     header = [cell.strip().lower() for cell in rows[0]]
-    invoice = Invoice(source_path=str(path), source_format="csv", currency="USD")
+    invoice = Invoice(source_path=str(path), source_format="csv")
     items: list[LineItem] = []
     for row in rows[1:]:
         padded = row + [""] * (len(header) - len(row))
@@ -254,6 +273,7 @@ def _parse_tabular(path: Path, rows: list[list[str]]) -> Invoice:
         invoice.vendor = invoice.vendor or record.get("vendor")
         invoice.invoice_date = invoice.invoice_date or parse_date(record.get("date"))
         invoice.due_date = invoice.due_date or parse_date(record.get("due date"))
+        invoice.currency = invoice.currency or record.get("currency")
         items.append(
             LineItem(
                 raw_item=item_name,
@@ -263,6 +283,11 @@ def _parse_tabular(path: Path, rows: list[list[str]]) -> Invoice:
             )
         )
     invoice.line_items = items
+    raw = " ".join(" ".join(row) for row in rows)
+    invoice.currency = infer_currency(raw, invoice.currency)
+    if invoice.currency is None:
+        invoice.currency = "USD"
+        invoice.warnings.append("CSV currency omitted; treated as USD.")
     return finalize_invoice(invoice)
 
 
@@ -354,7 +379,7 @@ def parse_text_invoice(path: Path, raw_text: str) -> Invoice:
         ),
         payment_terms=_first(text, [r"Payment Terms:\s*(.+)", r"Pymnt Terms:\s*(.+)", r"Terms:\s*(.+)"]),
         notes=_notes(text),
-        currency="EUR" if re.search(r"\bEUR\b", text) else "USD",
+        currency=infer_currency(text),
     )
     if invoice.vendor:
         invoice.vendor = invoice.vendor.split("(")[0].strip()

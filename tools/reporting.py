@@ -109,16 +109,27 @@ def render_trace_report(result: GraphState) -> str:
         lines.append("  Approval skipped.")
     else:
         lines.append(f"  Decision: {result.approval.decision}")
+        lines.append(f"  Attempts: {result.approval_attempts}")
         lines.append(f"  Scrutiny: {'yes' if result.approval.scrutiny_applied else 'no'}")
         lines.append(f"  Rationale: {result.approval.rationale}")
         if result.approval.risk_flags:
             lines.append(f"  Risk flags: {', '.join(result.approval.risk_flags)}")
+    if result.approval_history:
+        lines.append("  Decision history:")
+        for index, decision in enumerate(result.approval_history, start=1):
+            lines.append(f"    {index}. {decision.decision}: {decision.rationale}")
     if result.critique is None:
         lines.append("  Critique skipped.")
     else:
         lines.append(f"  Critique: {result.critique.verdict}")
         for issue in result.critique.issues:
             lines.append(f"    - {issue}")
+    if result.critique_history:
+        lines.append("  Critique history:")
+        for index, critique in enumerate(result.critique_history, start=1):
+            lines.append(f"    {index}. {critique.verdict}")
+            for issue in critique.issues:
+                lines.append(f"      - {issue}")
 
     lines.extend(["", "PAYMENT", THIN])
     if result.fx and result.fx.base_currency != result.fx.quote_currency:

@@ -30,7 +30,10 @@ def run_fx(state: GraphState) -> GraphState:
     if invoice is None or invoice.total is None:
         state.errors.append("FX skipped because invoice total is missing.")
         return state
-    currency = (invoice.currency or "USD").upper()
+    if not invoice.currency:
+        state.errors.append("FX skipped because invoice currency is missing.")
+        return state
+    currency = invoice.currency.upper()
     quote = resolve_fx_quote(currency, "USD", state.as_of_date)
     if quote is None:
         state.errors.append(f"No FX rate for {currency}/USD.")
@@ -74,6 +77,13 @@ def run_payment(state: GraphState) -> GraphState:
                 "structured": None,
             }
         )
+        duplicate = evaluate_duplicate(invoice) if invoice is not None else None
+        if duplicate is not None and duplicate.status == "duplicate":
+            state.payment = duplicate
+            state.final_status = "duplicate"
+            record_run(invoice, state.invoice_path, "duplicate", duplicate.detail)
+            state.add_event("payment", duplicate.detail, status="duplicate")
+            return state
         return reject_invoice(state, "Invoice rejected because validation failed.")
     if invoice is None or validation is None or approval is None:
         state.payment = PaymentResult(status="failed", detail="Payment gate missing required state.")
@@ -81,18 +91,20 @@ def run_payment(state: GraphState) -> GraphState:
         return state
     if not validation.passed:
         return reject_invoice(state, "Payment blocked by validation failures.")
-    currency = (invoice.currency or "USD").upper()
+    if not invoice.currency:
+        return reject_invoice(state, "Payment blocked because currency is missing.")
+    currency = invoice.currency.upper()
     human_requested = approval.decision == "needs_human_review"
     if approval.decision != "approve" and not human_requested:
         return reject_invoice(state, approval.rationale)
     if state.critique is None or state.critique.verdict != "accept":
         return reject_invoice(state, "Payment blocked because critique did not accept the decision.")
     duplicate = evaluate_duplicate(invoice)
-    if duplicate is not None:
+    if duplicate is not None and duplicate.status == "duplicate":
         state.payment = duplicate
-        state.final_status = duplicate.status
-        record_run(invoice, state.invoice_path, duplicate.status, duplicate.detail)
-        state.add_event("payment", duplicate.detail, status=duplicate.status)
+        state.final_status = "duplicate"
+        record_run(invoice, state.invoice_path, "duplicate", duplicate.detail)
+        state.add_event("payment", duplicate.detail, status="duplicate")
         return state
     if invoice.vendor is None or invoice.total is None:
         return reject_invoice(state, "Payment blocked because vendor or total is missing.")
@@ -127,7 +139,7 @@ def run_payment(state: GraphState) -> GraphState:
     record_payment(
         invoice,
         amount=invoice.total,
-        currency=invoice.currency or "USD",
+        currency=invoice.currency,
         usd_amount=pay_amount,
         fx_rate=None if state.fx is None else state.fx.rate,
         detail="Paid after approval and critique.",
@@ -159,10 +171,7 @@ def reject_invoice(state: GraphState, reason: str) -> GraphState:
         currency=None if state.invoice is None else state.invoice.currency,
         detail=detail,
     )
-    state.final_status = "rejected" if state.final_status != "held" else "held"
-    if state.payment.status == "skipped" and "held for review" in detail.lower():
-        state.final_status = "held"
-        state.payment.status = "held"
+    state.final_status = "rejected"
     record_run(state.invoice, state.invoice_path, state.final_status, detail)
     state.add_event("reject", detail, status=state.final_status)
     return state
@@ -180,10 +189,17 @@ def approve_held_invoice(run_id: str) -> tuple[GraphState, str]:
         raise ReviewError("Payment blocked because validation no longer passes.")
 
     duplicate = evaluate_duplicate(invoice)
-    if duplicate is not None:
+    if duplicate is not None and duplicate.status == "duplicate":
         raise ReviewError(duplicate.detail)
+    if duplicate is not None and duplicate.status == "held":
+        raise ReviewError(
+            "This revision arrived after the original invoice was paid. "
+            "It cannot be auto-paid. Reject it or handle the difference outside this payment gate."
+        )
+    if not invoice.currency:
+        raise ReviewError("Held invoice is missing currency.")
 
-    currency = (invoice.currency or "USD").upper()
+    currency = invoice.currency.upper()
     if currency != "USD":
         if state.fx is None:
             raise ReviewError("Held invoice is missing an FX quote.")
@@ -211,7 +227,7 @@ def approve_held_invoice(run_id: str) -> tuple[GraphState, str]:
     record_payment(
         invoice,
         amount=invoice.total,
-        currency=invoice.currency or pay_currency,
+        currency=invoice.currency,
         usd_amount=usd_amount,
         fx_rate=fx_rate,
         detail=ledger_detail,
@@ -279,11 +295,12 @@ def _human_review_hold(state: GraphState) -> tuple[str | None, str]:
     approval = state.approval
     if invoice is None or validation is None or approval is None:
         return None, ""
-    currency = (invoice.currency or "USD").upper()
+    currency = (invoice.currency or "").upper()
     usd_equivalent = validation.usd_equivalent
     high_value = usd_equivalent is not None and usd_equivalent > SCRUTINY_THRESHOLD
+    issue_codes = {issue.code for issue in validation.issues}
     reasons: list[str] = []
-    if currency != "USD":
+    if currency and currency != "USD":
         reasons.append("Foreign-currency invoice held for VP and human review.")
         if state.fx is not None:
             reasons.append(
@@ -294,6 +311,10 @@ def _human_review_hold(state: GraphState) -> tuple[str | None, str]:
         reasons.append(
             f"USD equivalent {usd_equivalent} exceeds {SCRUTINY_THRESHOLD} and requires human VP approval."
         )
+    if "fraud_signals" in issue_codes:
+        reasons.append("Invoice contains urgent or unusual payment language and requires human VP review.")
+    if "revision_after_payment" in issue_codes:
+        reasons.append("A revision arrived after the original invoice was paid and requires human VP review.")
     if approval.decision == "needs_human_review" and approval.rationale:
         reasons.append(approval.rationale)
     if not reasons:

@@ -228,7 +228,7 @@ def matches_filter(row: dict[str, Any], queue_filter: str) -> bool:
     if queue_filter == "paid":
         return status == "paid"
     if queue_filter == "rejected":
-        return status == "rejected"
+        return status in {"rejected", "duplicate"}
     return True
 
 
@@ -251,7 +251,7 @@ def filter_after_status(status: str | None) -> str:
         return "needs_attention"
     if status == "paid":
         return "paid"
-    if status == "rejected":
+    if status in {"rejected", "duplicate"}:
         return "rejected"
     return "all"
 

@@ -28,10 +28,31 @@ def run_critique(state: GraphState) -> GraphState:
         stage="critique",
     )
     state.llm_traces.extend(consume_traces())
-    if state.approval.decision == "approve" and not state.validation.passed:
-        state.critique = CritiqueResult(
-            verdict="revise",
-            issues=["Deterministic guard: blocking validation issues cannot be approved."],
-        )
-    state.add_event("critique", "Completed critique", verdict=state.critique.verdict)
+    guard_issues = _deterministic_issues(state)
+    if guard_issues:
+        merged = list(state.critique.issues)
+        for issue in guard_issues:
+            if issue not in merged:
+                merged.append(issue)
+        state.critique = CritiqueResult(verdict="revise", issues=merged)
+    state.critique_history.append(state.critique)
+    state.add_event(
+        "critique",
+        "Completed critique",
+        verdict=state.critique.verdict,
+        attempt=state.approval_attempts,
+    )
     return state
+
+
+def _deterministic_issues(state: GraphState) -> list[str]:
+    approval = state.approval
+    validation = state.validation
+    if approval is None or validation is None:
+        return []
+    issues: list[str] = []
+    if approval.decision == "approve" and not validation.passed:
+        issues.append("Deterministic guard: blocking validation issues cannot be approved.")
+    if approval.decision == "approve" and validation.requires_scrutiny and not approval.scrutiny_applied:
+        issues.append("Deterministic guard: extra scrutiny is required before this invoice can be approved.")
+    return issues

@@ -116,6 +116,8 @@ class GraphState(BaseModel):
     info_request: InfoRequest | None = None
     approval: ApprovalDecision | None = None
     critique: CritiqueResult | None = None
+    approval_history: list[ApprovalDecision] = Field(default_factory=list)
+    critique_history: list[CritiqueResult] = Field(default_factory=list)
     approval_attempts: int = 0
     fx: FxQuote | None = None
     payment: PaymentResult | None = None
