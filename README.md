@@ -74,31 +74,29 @@ Inventory, FX, payment, and vendor-email drafting stay on disk. `inventory.db` s
 
 ## How to run
 
-Python 3.11+ is required. The first run creates `.venv`, installs dependencies, and copies `.env.example` to `.env`.
+Python 3.11+ is required. On macOS and Linux, use `python3`. The `python` command is often missing there. `./start` and `./run` already call `python3`. On Windows, `python` is the usual command.
 
-### API key
-
-Add one provider key to `.env`:
+### 1. Clone the repo
 
 ```bash
-XAI_API_KEY=your_xai_key
+git clone https://github.com/EGCodes123/solution-galatiq-case-invoices.git
+cd solution-galatiq-case-invoices
 ```
 
-or
+### 2. Start the dashboard
 
-```bash
-GEMINI_API_KEY=your_gemini_key
-LLM_MODE=gemini
-```
-
-Grok is the assignment default. Gemini is available for local testing. Keys: [xAI console](https://console.x.ai) or [Google AI Studio](https://aistudio.google.com/api-keys). Live approval, critique, and email drafting need a key. Tests do not.
-
-### Streamlit dashboard
+This first run creates `.venv`, installs dependencies, and copies `.env.example` to `.env`.
 
 macOS / Linux:
 
 ```bash
 ./start
+```
+
+or
+
+```bash
+python3 ui/app.py
 ```
 
 Windows PowerShell or Command Prompt:
@@ -107,29 +105,61 @@ Windows PowerShell or Command Prompt:
 python ui/app.py
 ```
 
-Then open [http://localhost:8501](http://localhost:8501). The dashboard is the desk for sample invoices, uploads, flagged reviews, vendor follow-up, and completed runs.
+Then open [http://localhost:8501](http://localhost:8501). Leave this terminal running. The dashboard is the desk for sample invoices, uploads, flagged reviews, vendor follow-up, and completed runs.
 
-### CLI
+### 3. Set your API key in `.env`
+
+Open `.env` in the project folder and add one provider key.
+
+Grok is the assignment default. Use this when you have an xAI key:
+
+```bash
+XAI_API_KEY=your_xai_key
+LLM_MODE=live
+```
+
+`LLM_MODE=live` and `LLM_MODE=grok` both select Grok. Keys: [xAI console](https://console.x.ai).
+
+Gemini is available for local testing. Use this when you have a Gemini key:
+
+```bash
+GEMINI_API_KEY=your_gemini_key
+LLM_MODE=gemini
+```
+
+Keys: [Google AI Studio](https://aistudio.google.com/api-keys). Live approval, critique, and email drafting need a key. Tests do not.
+
+After you save `.env`, stop the dashboard with Ctrl+C and start it again so it loads the new key.
+
+### 4. Open a new terminal for CLI runs
+
+Open a second terminal, `cd` into the same project folder, and run invoices from the command line. The dashboard can stay open in the first terminal.
 
 macOS / Linux:
 
 ```bash
 ./run --invoice_path=data/invoices/invoice_1001.txt --trace
-./run --invoice_dir=data/invoices --gemini --trace
+./run --invoice_dir=data/invoices --trace
 ./run --show-db
-./run --show-graph
 ```
 
 Windows:
 
 ```bat
 python main.py --invoice_path=data/invoices/invoice_1001.txt --trace
-python main.py --invoice_dir=data/invoices --gemini --trace
+python main.py --invoice_dir=data/invoices --trace
 python main.py --show-db
-python main.py --show-graph
 ```
 
-Use `--gemini` when `GEMINI_API_KEY` is the configured key. `--trace` prints the model reasoning. `--show-db` prints inventory, FX, payments, and run history.
+`--trace` prints the model reasoning. `--show-db` prints inventory, FX, payments, and run history.
+
+If `.env` has `LLM_MODE=gemini`, add `--gemini` when you want that run to use Gemini even if you later switch the file back to Grok:
+
+```bash
+./run --invoice_dir=data/invoices --gemini --trace
+```
+
+For Grok, omit `--gemini`. You can also pass `--grok` to force Grok for that run. If you call Python directly on macOS or Linux, use `python3 main.py ...` instead of `python main.py ...`.
 
 ### Tests
 
@@ -188,7 +218,7 @@ Generated and local-only files: `.env`, `.venv/`, `inventory.db`, `payments.db`.
 
 ## Actual graph
 
-`python main.py --show-graph` prints the official LangGraph Mermaid from the compiled graph. The diagram below uses the same LangGraph conventions and also shows the tools bound to each LLM node.
+The diagram below uses LangGraph conventions and also shows the tools bound to each LLM node.
 
 ```mermaid
 flowchart TD
