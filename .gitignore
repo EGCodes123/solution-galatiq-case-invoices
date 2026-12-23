@@ -17,5 +17,6 @@ output/
 .cursor/
 docs/*.mp4
 docs/*.mov
+!docs/galatiq_invoice_demo.mp4
 docs/*.docx
 docs/~$*
