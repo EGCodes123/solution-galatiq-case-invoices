@@ -74,7 +74,7 @@ Inventory, FX, payment, and vendor-email drafting stay on disk. `inventory.db` s
 
 ## How to run
 
-Python 3.11+ is required. On macOS and Linux, use `python3`. The `python` command is often missing there. `./start` and `./run` already call `python3`. On Windows, `python` is the usual command.
+Python 3.11+ is required. On macOS and Linux, use `python3`. The `python` command is often missing there. `./start` and `./run` already call `python3`. On Windows, use `py -3` or `python`, and run commands from the project folder. `start.bat` and `run.bat` are the Windows launchers.
 
 ### 1. Clone the repo
 
@@ -99,10 +99,22 @@ or
 python3 ui/app.py
 ```
 
-Windows PowerShell or Command Prompt:
+Windows PowerShell or Command Prompt, from the project folder:
 
 ```bat
-python ui/app.py
+start.bat
+```
+
+or
+
+```bat
+py -3 ui\app.py
+```
+
+If `py` is not installed:
+
+```bat
+python ui\app.py
 ```
 
 Then open [http://localhost:8501](http://localhost:8501). Leave this terminal running. The dashboard is the desk for sample invoices, uploads, flagged reviews, vendor follow-up, and completed runs.
@@ -143,12 +155,18 @@ macOS / Linux:
 ./run --show-db
 ```
 
-Windows:
+Windows, from the project folder:
 
 ```bat
-python main.py --invoice_path=data/invoices/invoice_1001.txt --trace
-python main.py --invoice_dir=data/invoices --trace
-python main.py --show-db
+run.bat --invoice_path=data/invoices/invoice_1001.txt --trace
+run.bat --invoice_dir=data/invoices --trace
+run.bat --show-db
+```
+
+or
+
+```bat
+py -3 main.py --invoice_path=data/invoices/invoice_1001.txt --trace
 ```
 
 `--trace` prints the model reasoning. `--show-db` prints inventory, FX, payments, and run history.
@@ -159,7 +177,13 @@ If `.env` has `LLM_MODE=gemini`, add `--gemini` when you want that run to use Ge
 ./run --invoice_dir=data/invoices --gemini --trace
 ```
 
-For Grok, omit `--gemini`. You can also pass `--grok` to force Grok for that run. If you call Python directly on macOS or Linux, use `python3 main.py ...` instead of `python main.py ...`.
+On Windows:
+
+```bat
+run.bat --invoice_dir=data/invoices --gemini --trace
+```
+
+For Grok, omit `--gemini`. You can also pass `--grok` to force Grok for that run. If you call Python directly on macOS or Linux, use `python3 main.py ...` instead of `python main.py ...`. On Windows, use `py -3 main.py ...` or `python main.py ...`.
 
 ### Tests
 
@@ -169,10 +193,10 @@ macOS / Linux:
 ./start --test
 ```
 
-Windows, after the first dashboard or CLI run has created `.venv`:
+Windows:
 
 ```bat
-.venv\Scripts\python.exe -m pytest
+start.bat --test
 ```
 
 ## Repository layout
@@ -189,7 +213,9 @@ Windows, after the first dashboard or CLI run has created `.venv`:
 ├── llm.py                         Model clients, prompt loading, and structured calls
 ├── bootstrap.py                   Creates .venv and installs dependencies
 ├── start                          One-command dashboard launcher for macOS and Linux
+├── start.bat                      One-command dashboard launcher for Windows
 ├── run                            Shell launcher for python3 main.py
+├── run.bat                        Windows launcher for python main.py
 ├── requirements.txt
 ├── pytest.ini
 ├── .env.example

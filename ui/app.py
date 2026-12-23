@@ -6,6 +6,7 @@ from __future__ import annotations
 import html
 import io
 import os
+import subprocess
 import sys
 from contextlib import redirect_stdout
 from datetime import date
@@ -310,18 +311,18 @@ def _running_under_streamlit() -> bool:
 
 
 def _launch_streamlit() -> None:
-    os.execv(
+    command = [
         sys.executable,
-        [
-            sys.executable,
-            "-m",
-            "streamlit",
-            "run",
-            str(ROOT / "ui" / "app.py"),
-            "--server.headless=true",
-            "--browser.gatherUsageStats=false",
-        ],
-    )
+        "-m",
+        "streamlit",
+        "run",
+        str(ROOT / "ui" / "app.py"),
+        "--server.headless=true",
+        "--browser.gatherUsageStats=false",
+    ]
+    if os.name == "nt":
+        raise SystemExit(subprocess.call(command))
+    os.execv(sys.executable, command)
 
 
 def _set_provider(use_gemini: bool) -> None:

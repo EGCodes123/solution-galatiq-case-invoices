@@ -10,18 +10,85 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 VENV_DIR = ROOT / ".venv"
-VENV_PYTHON = VENV_DIR / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 REQUIREMENTS = ROOT / "requirements.txt"
 DEPS_MARKER = VENV_DIR / ".deps_installed"
 ENV_FILE = ROOT / ".env"
 ENV_EXAMPLE = ROOT / ".env.example"
+UNUSABLE_PYTHON_MARKERS = (
+    "/windowsapps/",
+    "/msys64/",
+    "/mingw",
+    "/git/usr/bin/",
+)
+
+
+def _is_windows() -> bool:
+    return os.name == "nt" or sys.platform.startswith("win")
+
+
+def _normalized(path: str) -> str:
+    return path.replace("\\", "/").lower()
+
+
+def _looks_unusable(path: str) -> bool:
+    lowered = _normalized(path)
+    return any(marker in lowered for marker in UNUSABLE_PYTHON_MARKERS)
+
+
+def _venv_python_candidates() -> list[Path]:
+    return [
+        VENV_DIR / "Scripts" / "python.exe",
+        VENV_DIR / "bin" / "python.exe",
+        VENV_DIR / "bin" / "python",
+        VENV_DIR / "bin" / "python3",
+    ]
+
+
+def _venv_python() -> Path:
+    for path in _venv_python_candidates():
+        if path.exists():
+            return path
+    if _is_windows():
+        return VENV_DIR / "Scripts" / "python.exe"
+    return VENV_DIR / "bin" / "python"
+
+
+def _windows_py_launcher() -> str | None:
+    launcher = shutil.which("py")
+    if not launcher:
+        return None
+    try:
+        resolved = subprocess.check_output(
+            [launcher, "-3", "-c", "import sys; print(sys.executable)"],
+            text=True,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return resolved or None
 
 
 def _host_python() -> str:
-    for name in ("python3.11", "python3.12", "python3.13", "python3", "python"):
+    candidates: list[str] = []
+    if _is_windows():
+        launched = _windows_py_launcher()
+        if launched:
+            candidates.append(launched)
+        names = ("python", "python3", "python3.13", "python3.12", "python3.11")
+    else:
+        names = ("python3", "python3.13", "python3.12", "python3.11", "python")
+
+    if sys.executable:
+        candidates.append(sys.executable)
+    for name in names:
         found = shutil.which(name)
         if found:
-            return found
+            candidates.append(found)
+
+    usable = [path for path in candidates if path and not _looks_unusable(path)]
+    if usable:
+        return usable[0]
+    if candidates:
+        return candidates[0]
     return sys.executable
 
 
@@ -33,11 +100,19 @@ def _running_in_project_venv() -> bool:
 
 
 def _ensure_venv() -> None:
-    if VENV_PYTHON.exists():
+    if _venv_python().exists():
         return
+    if VENV_DIR.exists():
+        print("Existing .venv is incomplete. Recreating it ...", flush=True)
+        shutil.rmtree(VENV_DIR)
     host = _host_python()
     print(f"Creating virtualenv with {host} ...", flush=True)
     subprocess.check_call([host, "-m", "venv", str(VENV_DIR)])
+    if not _venv_python().exists():
+        raise SystemExit(
+            "Virtualenv was created, but Python was not found in .venv. "
+            "Delete .venv and retry with the Windows Python launcher: py -3 ui\\app.py"
+        )
 
 
 def _deps_current() -> bool:
@@ -54,9 +129,10 @@ def _ensure_requirements() -> None:
             return
         except ImportError:
             pass
+    python = str(_venv_python())
     print("Installing dependencies from requirements.txt ...", flush=True)
-    subprocess.check_call([str(VENV_PYTHON), "-m", "pip", "install", "-U", "pip"])
-    subprocess.check_call([str(VENV_PYTHON), "-m", "pip", "install", "-r", str(REQUIREMENTS)])
+    subprocess.check_call([python, "-m", "pip", "install", "-U", "pip"])
+    subprocess.check_call([python, "-m", "pip", "install", "-r", str(REQUIREMENTS)])
     DEPS_MARKER.write_text("ok\n", encoding="utf-8")
 
 
@@ -78,6 +154,13 @@ def _ensure_env_file() -> None:
     print("Created .env from .env.example. Add your API key before a live run.", flush=True)
 
 
+def _reexec(python: Path, args: list[str]) -> None:
+    command = [str(python), *args]
+    if _is_windows():
+        raise SystemExit(subprocess.call(command))
+    os.execv(str(python), command)
+
+
 def ensure_runtime() -> None:
     """Prepare .venv, dependencies, and .env, then re-exec inside the venv."""
     if os.environ.get("INVOICE_PROCESSOR_BOOTSTRAPPED") == "1" and _running_in_project_venv():
@@ -89,7 +172,8 @@ def ensure_runtime() -> None:
     _ensure_venv()
     if not _running_in_project_venv():
         os.environ["INVOICE_PROCESSOR_BOOTSTRAPPED"] = "1"
-        os.execv(str(VENV_PYTHON), [str(VENV_PYTHON), str(_entry_script()), *sys.argv[1:]])
+        _reexec(_venv_python(), [str(_entry_script()), *sys.argv[1:]])
+        return
 
     sys.path.insert(0, str(ROOT))
     _ensure_requirements()
