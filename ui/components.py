@@ -31,6 +31,7 @@ def kpi_grid(cards: list[str]) -> str:
 DONUT_COLORS = {
     "paid": "#15803D",
     "attention": "#D97706",
+    "fx": "#7C3AED",
     "rejected": "#DC2626",
     "info": "#2563EB",
     "held": "#64748B",

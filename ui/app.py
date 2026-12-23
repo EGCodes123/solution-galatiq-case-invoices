@@ -237,6 +237,7 @@ APP_CSS = """
     .status-paid { background: #DCFCE7; color: #166534; border-color: #86EFAC; }
     .status-rejected { background: #FEE2E2; color: #B91C1C; border-color: #FCA5A5; }
     .status-attention { background: #FEF3C7; color: #B45309; border-color: #FCD34D; }
+    .status-fx { background: #EDE9FE; color: #6D28D9; border-color: #C4B5FD; }
     .status-info { background: #DBEAFE; color: #1D4ED8; border-color: #93C5FD; }
     .status-held { background: #E2E8F0; color: #334155; border-color: #CBD5E1; }
     .detail-card { padding: 1rem 1.1rem; margin-bottom: 0.85rem; }

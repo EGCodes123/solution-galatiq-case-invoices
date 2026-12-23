@@ -30,7 +30,7 @@ STATUS_TONES = {
     "paid": "paid",
     "rejected": "rejected",
     "pending_vp_review": "attention",
-    "pending_vp_fx_review": "attention",
+    "pending_vp_fx_review": "fx",
     "needs_info": "info",
     "held": "held",
     "duplicate": "rejected",

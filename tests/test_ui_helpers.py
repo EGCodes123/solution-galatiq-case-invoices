@@ -37,6 +37,8 @@ from ui.helpers import (
     resolve_selection,
     sanitize_filename,
     skipped_stages,
+    status_distribution,
+    status_tone,
     store_upload,
     validate_upload,
     vendor_request_recorded,
@@ -179,6 +181,42 @@ def test_latest_invoice_rows_avoids_double_counting():
     second = queue_row(_record(_state(run_id="run-new", final_status="rejected")), _state(run_id="run-new", final_status="rejected"))
     latest = latest_invoice_rows([second, first])
     assert [row["run_id"] for row in latest] == ["run-new"]
+
+
+def test_pending_approval_stat_combines_high_value_and_fx_holds():
+    high_value = _state(
+        run_id="run-high",
+        invoice=_invoice(invoice_number="INV-2004", total=Decimal("11250.00")),
+        final_status="pending_vp_review",
+        payment=PaymentResult(status="held", detail="Held for VP."),
+    )
+    fx_hold = _state(
+        run_id="run-fx-hold",
+        invoice=_invoice(invoice_number="INV-1014", vendor="TechParts International", currency="EUR", total=Decimal("4125.00")),
+        final_status="pending_vp_fx_review",
+        fx=FxQuote(
+            base_currency="EUR",
+            quote_currency="USD",
+            rate=Decimal("1.0850"),
+            as_of_date=AS_OF,
+            source="local_fx_table",
+            original_amount=Decimal("4125.00"),
+            converted_amount=Decimal("4475.63"),
+            requires_human_review=True,
+        ),
+        payment=PaymentResult(status="held", detail="Held for FX."),
+    )
+    rows = [
+        queue_row(_record(high_value), high_value),
+        queue_row(_record(fx_hold), fx_hold),
+    ]
+    metrics = overview_metrics(rows)
+    assert metrics["awaiting_approval"] == 2
+    assert metrics["awaiting_approval_usd"] == Decimal("15725.63")
+    assert status_tone("pending_vp_review") == "attention"
+    assert status_tone("pending_vp_fx_review") == "fx"
+    tones = {item["status"]: item["tone"] for item in status_distribution(rows)}
+    assert tones["pending_vp_review"] != tones["pending_vp_fx_review"]
 
 
 def test_unknown_fx_is_not_treated_as_zero():
