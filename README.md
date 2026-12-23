@@ -6,9 +6,7 @@ This is the review entry point for the implemented invoice pipeline. The origina
 
 LangGraph workflow walkthrough, Accounts Payable dashboard, sample invoice outcomes, and human review actions.
 
-https://github.com/user-attachments/assets/244b7977-940b-41ec-8887-070d2ed637f2
-
-If the player does not load, open [docs/galatiq_invoice_demo.mp4](docs/galatiq_invoice_demo.mp4).
+[Watch the demo video](https://drive.google.com/file/d/1xxy66HnmT1AQL8USjZXKQhxVEjZHs6K6/view?usp=sharing)
 
 ## Business impact
 
@@ -277,7 +275,7 @@ Payment is not an LLM tool. FX preparation happens inside `approve` before the m
 
 The assignment asked for a working local prototype. This solution also includes the pieces a VP would need to review the work:
 
-- Submission video: [docs/galatiq_invoice_demo.mp4](docs/galatiq_invoice_demo.mp4), a LangGraph workflow walkthrough plus the Accounts Payable dashboard, sample invoice outcomes, and human review actions.
+- Submission video: [Watch the demo video](https://drive.google.com/file/d/1xxy66HnmT1AQL8USjZXKQhxVEjZHs6K6/view?usp=sharing), a LangGraph workflow walkthrough plus the Accounts Payable dashboard, sample invoice outcomes, and human review actions.
 - Extra invoice formats beyond the brief's PDF and text examples: JSON, CSV, and XML.
 - Foreign-currency handling with a local FX quote and a human FX hold.
 - Vendor-email drafts for recoverable missing fields, with a simulated send recorded on the dashboard.
