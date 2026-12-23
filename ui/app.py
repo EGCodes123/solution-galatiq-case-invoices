@@ -192,16 +192,19 @@ APP_CSS = """
         margin-bottom: 0.85rem;
     }
     .overview-copy { flex: 1; min-width: 0; }
-    .donut-card { width: 390px; flex: 0 0 390px; padding: 0.95rem 1rem 1rem 1rem; }
+    .donut-card { width: 468px; flex: 0 0 468px; padding: 0.95rem 1.05rem 1rem 1.05rem; overflow: visible; }
     .donut-title { color: #475569; font-size: 0.82rem; font-weight: 700; margin-bottom: 0.55rem; }
-    .donut-body { display: flex; align-items: center; gap: 0.95rem; }
+    .donut-body { display: flex; align-items: center; gap: 1rem; }
     .donut-chart { width: 156px; height: 156px; flex: 0 0 156px; }
     .donut-total { fill: #0F2744; font-size: 20px; font-weight: 750; }
     .donut-caption { fill: #64748B; font-size: 10px; }
-    .donut-legend { display: flex; flex-direction: column; gap: 0.4rem; flex: 0 0 auto; min-width: 168px; }
-    .donut-legend-item { display: flex; align-items: center; gap: 0.4rem; color: #475569; font-size: 0.82rem; white-space: nowrap; }
-    .donut-legend-item span:last-of-type { flex: 0 0 auto; }
-    .donut-legend-item strong { margin-left: 0.7rem; color: #0F2744; flex: 0 0 auto; }
+    .donut-legend { display: flex; flex-direction: column; gap: 0.45rem; flex: 1 1 auto; min-width: 230px; }
+    .donut-legend-item {
+        display: grid; grid-template-columns: 0.55rem minmax(0, 1fr) auto;
+        align-items: center; column-gap: 0.45rem; color: #475569; font-size: 0.82rem;
+    }
+    .donut-legend-label { min-width: 0; white-space: nowrap; }
+    .donut-legend-item strong { color: #0F2744; font-variant-numeric: tabular-nums; }
     .donut-empty { color: #64748B; font-size: 0.82rem; padding: 1.4rem 0; }
     .kpi-card { padding: 0.95rem 1rem 0.9rem 1rem; border-top: 3px solid #94A3B8; }
     .kpi-paid { border-top-color: #15803D; }
@@ -266,7 +269,7 @@ APP_CSS = """
         .kpi-grid, .identity-grid { grid-template-columns: 1fr 1fr; }
         .timeline { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         .overview-head { flex-direction: column; }
-        .donut-card { width: 100%; }
+        .donut-card { width: 100%; flex-basis: auto; }
     }
     @media (max-width: 768px) {
         .block-container { padding-left: 0.8rem; padding-right: 0.8rem; }

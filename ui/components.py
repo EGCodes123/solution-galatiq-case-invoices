@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import math
 from typing import Any
 
 from ui.helpers import format_usd, status_label, status_tone
@@ -38,6 +39,31 @@ DONUT_COLORS = {
 }
 
 
+def _polar(cx: float, cy: float, radius: float, angle_deg: float) -> tuple[float, float]:
+    radians = math.radians(angle_deg - 90)
+    return cx + radius * math.cos(radians), cy + radius * math.sin(radians)
+
+
+def _donut_slice(start_deg: float, end_deg: float, inner: float, outer: float) -> str:
+    sweep = max(0.0, end_deg - start_deg)
+    if sweep >= 359.99:
+        return (
+            f'<circle cx="60" cy="60" r="{(inner + outer) / 2:.3f}" fill="none" '
+            f'stroke-width="{outer - inner:.3f}"></circle>'
+        )
+    large = 1 if sweep > 180 else 0
+    x1, y1 = _polar(60, 60, outer, start_deg)
+    x2, y2 = _polar(60, 60, outer, end_deg)
+    x3, y3 = _polar(60, 60, inner, end_deg)
+    x4, y4 = _polar(60, 60, inner, start_deg)
+    return (
+        f"M {x1:.3f} {y1:.3f} "
+        f"A {outer:.3f} {outer:.3f} 0 {large} 1 {x2:.3f} {y2:.3f} "
+        f"L {x3:.3f} {y3:.3f} "
+        f"A {inner:.3f} {inner:.3f} 0 {large} 0 {x4:.3f} {y4:.3f} Z"
+    )
+
+
 def status_donut(items: list[dict[str, Any]]) -> str:
     if not items:
         return (
@@ -46,24 +72,23 @@ def status_donut(items: list[dict[str, Any]]) -> str:
             '<div class="donut-empty">No invoices yet</div>'
             "</div>"
         )
-    radius = 44
-    circumference = 2 * 3.141592653589793 * radius
-    offset = 0.0
-    rings = [
-        f'<circle cx="60" cy="60" r="{radius}" fill="none" stroke="#E2E8F0" stroke-width="16"></circle>'
-    ]
+    inner = 36.0
+    outer = 52.0
+    slices = []
     legend = []
     total = sum(item["count"] for item in items)
+    angle = 0.0
     for item in items:
         share = 0 if total == 0 else item["count"] / total
-        length = circumference * share
+        sweep = share * 360
         color = DONUT_COLORS.get(item["tone"], "#64748B")
-        rings.append(
-            f'<circle cx="60" cy="60" r="{radius}" fill="none" stroke="{color}" stroke-width="16" '
-            f'stroke-dasharray="{length:.3f} {circumference - length:.3f}" '
-            f'stroke-dashoffset="{-offset:.3f}" transform="rotate(-90 60 60)"></circle>'
-        )
-        offset += length
+        overlap = 0.0 if sweep >= 359.99 else 0.45
+        path = _donut_slice(angle, angle + sweep + overlap, inner, outer)
+        if path.startswith("<circle"):
+            slices.append(path.replace("></circle>", f' stroke="{color}"></circle>'))
+        else:
+            slices.append(f'<path d="{path}" fill="{color}"></path>')
+        angle += sweep
         percent = share * 100
         legend.append(
             f'<div class="donut-legend-item"><span class="dist-dot" style="background:{color}"></span>'
@@ -75,7 +100,7 @@ def status_donut(items: list[dict[str, Any]]) -> str:
         '<div class="donut-title">Status mix</div>'
         '<div class="donut-body">'
         f'<svg class="donut-chart" viewBox="0 0 120 120" role="img" aria-label="Invoice status percentages">'
-        f'{"".join(rings)}'
+        f'{"".join(slices)}'
         f'<text x="60" y="56" text-anchor="middle" class="donut-total">{total}</text>'
         '<text x="60" y="72" text-anchor="middle" class="donut-caption">invoices</text>'
         "</svg>"
