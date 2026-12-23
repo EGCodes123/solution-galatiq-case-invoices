@@ -74,7 +74,7 @@ Inventory, FX, payment, and vendor-email drafting stay on disk. `inventory.db` s
 
 ## How to run
 
-Python 3.11+ is required. On macOS and Linux, use `python3`. The `python` command is often missing there. `./start` and `./run` already call `python3`. On Windows, use `py -3` or `python`, and run commands from the project folder. `start.bat` and `run.bat` are the Windows launchers.
+Python 3.11+ is required. On macOS and Linux, use `python3`. The `python` command is often missing there. `./start` and `./run` already call `python3`. On Windows, install official Python from [python.org](https://www.python.org/downloads/) and enable the `py` launcher. Do not use MSYS2, Git Bash, or Cygwin Python. Run commands from the project folder. `start.bat` and `run.bat` are the Windows launchers.
 
 ### 1. Clone the repo
 
@@ -111,11 +111,13 @@ or
 py -3 ui\app.py
 ```
 
-If `py` is not installed:
+If `py` is not installed, use the official Windows `python` command, not MSYS2:
 
 ```bat
 python ui\app.py
 ```
+
+If `.venv` was created earlier by MSYS2, delete that folder and run `start.bat` again.
 
 Then open [http://localhost:8501](http://localhost:8501). Leave this terminal running. The dashboard is the desk for sample invoices, uploads, flagged reviews, vendor follow-up, and completed runs.
 

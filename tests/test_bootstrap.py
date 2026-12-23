@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import bootstrap
 
 
@@ -17,9 +15,10 @@ def test_venv_python_finds_windows_or_unix_layout(tmp_path, monkeypatch):
     python.write_text("", encoding="utf-8")
     monkeypatch.setattr(bootstrap, "VENV_DIR", venv)
     assert bootstrap._venv_python() == python
+    assert bootstrap._official_windows_venv()
 
 
-def test_venv_python_finds_msys_layout(tmp_path, monkeypatch):
+def test_msys_venv_is_not_an_official_windows_venv(tmp_path, monkeypatch):
     venv = tmp_path / ".venv"
     binary = venv / "bin"
     binary.mkdir(parents=True)
@@ -27,3 +26,4 @@ def test_venv_python_finds_msys_layout(tmp_path, monkeypatch):
     python.write_text("", encoding="utf-8")
     monkeypatch.setattr(bootstrap, "VENV_DIR", venv)
     assert bootstrap._venv_python() == python
+    assert not bootstrap._official_windows_venv()
