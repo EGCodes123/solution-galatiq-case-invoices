@@ -327,6 +327,7 @@ def status_distribution(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for status, label in STATUS_BUCKETS:
         count = sum(1 for row in latest if row.get("status") == status)
         if count:
+            bucket = _bucket_amount(latest, {status})
             distribution.append(
                 {
                     "status": status,
@@ -334,6 +335,8 @@ def status_distribution(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "count": count,
                     "share": 0 if total == 0 else count / total,
                     "tone": status_tone(status),
+                    "usd_amount": bucket["amount"],
+                    "usd_unknown": bucket["unknown"],
                 }
             )
     return distribution

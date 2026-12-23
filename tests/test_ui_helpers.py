@@ -216,7 +216,10 @@ def test_pending_approval_stat_combines_high_value_and_fx_holds():
     assert status_tone("pending_vp_review") == "attention"
     assert status_tone("pending_vp_fx_review") == "fx"
     tones = {item["status"]: item["tone"] for item in status_distribution(rows)}
+    amounts = {item["status"]: item["usd_amount"] for item in status_distribution(rows)}
     assert tones["pending_vp_review"] != tones["pending_vp_fx_review"]
+    assert amounts["pending_vp_review"] == Decimal("11250.00")
+    assert amounts["pending_vp_fx_review"] == Decimal("4475.63")
 
 
 def test_unknown_fx_is_not_treated_as_zero():

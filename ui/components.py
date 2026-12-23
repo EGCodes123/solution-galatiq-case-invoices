@@ -64,6 +64,17 @@ def _donut_slice(start_deg: float, end_deg: float, inner: float, outer: float) -
     )
 
 
+def _donut_tooltip(item: dict[str, Any]) -> str:
+    count = int(item.get("count") or 0)
+    count_label = "1 invoice" if count == 1 else f"{count} invoices"
+    amount = format_usd(item.get("usd_amount"))
+    unknown = int(item.get("usd_unknown") or 0)
+    if unknown:
+        noun = "invoice" if unknown == 1 else "invoices"
+        amount = f"{amount} · {unknown} {noun} missing a USD equivalent"
+    return f"{item.get('label') or 'Status'}: {amount} · {count_label}"
+
+
 def status_donut(items: list[dict[str, Any]]) -> str:
     if not items:
         return (
@@ -75,6 +86,7 @@ def status_donut(items: list[dict[str, Any]]) -> str:
     inner = 36.0
     outer = 52.0
     slices = []
+    tooltips = []
     legend = []
     total = sum(item["count"] for item in items)
     angle = 0.0
@@ -84,14 +96,18 @@ def status_donut(items: list[dict[str, Any]]) -> str:
         color = DONUT_COLORS.get(item["tone"], "#64748B")
         overlap = 0.0 if sweep >= 359.99 else 0.45
         path = _donut_slice(angle, angle + sweep + overlap, inner, outer)
+        status = html.escape(str(item.get("status") or "unknown"))
+        tooltip = html.escape(_donut_tooltip(item))
+        slice_attrs = f' class="donut-slice" data-status="{status}" title="{tooltip}"'
         if path.startswith("<circle"):
-            slices.append(path.replace("></circle>", f' stroke="{color}"></circle>'))
+            slices.append(path.replace("<circle", f"<circle{slice_attrs}").replace("></circle>", f' stroke="{color}"></circle>'))
         else:
-            slices.append(f'<path d="{path}" fill="{color}"></path>')
+            slices.append(f'<path d="{path}" fill="{color}"{slice_attrs}></path>')
+        tooltips.append(f'<div class="donut-tooltip" data-status="{status}" role="tooltip">{tooltip}</div>')
         angle += sweep
         percent = share * 100
         legend.append(
-            f'<div class="donut-legend-item"><span class="dist-dot" style="background:{color}"></span>'
+            f'<div class="donut-legend-item" title="{tooltip}"><span class="dist-dot" style="background:{color}"></span>'
             f'<span class="donut-legend-label">{html.escape(item["label"])}</span>'
             f'<strong>{percent:.0f}%</strong></div>'
         )
@@ -99,11 +115,14 @@ def status_donut(items: list[dict[str, Any]]) -> str:
         '<div class="donut-card">'
         '<div class="donut-title">Status mix</div>'
         '<div class="donut-body">'
+        '<div class="donut-chart-wrap">'
         f'<svg class="donut-chart" viewBox="0 0 120 120" role="img" aria-label="Invoice status percentages">'
         f'{"".join(slices)}'
         f'<text x="60" y="56" text-anchor="middle" class="donut-total">{total}</text>'
         '<text x="60" y="72" text-anchor="middle" class="donut-caption">invoices</text>'
         "</svg>"
+        f'{"".join(tooltips)}'
+        "</div>"
         f'<div class="donut-legend">{"".join(legend)}</div>'
         "</div></div>"
     )

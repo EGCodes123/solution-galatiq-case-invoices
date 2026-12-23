@@ -192,10 +192,28 @@ APP_CSS = """
         margin-bottom: 0.85rem;
     }
     .overview-copy { flex: 1; min-width: 0; }
-    .donut-card { width: 468px; flex: 0 0 468px; padding: 0.95rem 1.05rem 1rem 1.05rem; overflow: visible; }
+    .donut-card { width: 468px; flex: 0 0 468px; padding: 0.95rem 1.05rem 1.7rem 1.05rem; overflow: visible; }
     .donut-title { color: #475569; font-size: 0.82rem; font-weight: 700; margin-bottom: 0.55rem; }
     .donut-body { display: flex; align-items: center; gap: 1rem; }
-    .donut-chart { width: 156px; height: 156px; flex: 0 0 156px; }
+    .donut-chart-wrap { position: relative; width: 156px; height: 156px; flex: 0 0 156px; }
+    .donut-chart { width: 156px; height: 156px; display: block; }
+    .donut-slice { cursor: pointer; transition: opacity 0.12s ease; }
+    .donut-slice:hover { opacity: 0.88; }
+    .donut-tooltip {
+        position: absolute; left: 50%; top: calc(100% + 0.35rem); transform: translateX(-50%);
+        background: #0F2744; color: #F8FAFC; font-size: 0.74rem; font-weight: 650;
+        line-height: 1.3; padding: 0.38rem 0.55rem; border-radius: 8px;
+        opacity: 0; pointer-events: none; z-index: 5; box-shadow: 0 6px 16px rgba(15, 39, 68, 0.18);
+        white-space: nowrap; text-align: center;
+    }
+    .donut-chart-wrap:has(.donut-slice[data-status="paid"]:hover) .donut-tooltip[data-status="paid"],
+    .donut-chart-wrap:has(.donut-slice[data-status="pending_vp_review"]:hover) .donut-tooltip[data-status="pending_vp_review"],
+    .donut-chart-wrap:has(.donut-slice[data-status="pending_vp_fx_review"]:hover) .donut-tooltip[data-status="pending_vp_fx_review"],
+    .donut-chart-wrap:has(.donut-slice[data-status="needs_info"]:hover) .donut-tooltip[data-status="needs_info"],
+    .donut-chart-wrap:has(.donut-slice[data-status="rejected"]:hover) .donut-tooltip[data-status="rejected"],
+    .donut-chart-wrap:has(.donut-slice[data-status="duplicate"]:hover) .donut-tooltip[data-status="duplicate"],
+    .donut-chart-wrap:has(.donut-slice[data-status="failed"]:hover) .donut-tooltip[data-status="failed"],
+    .donut-chart-wrap:has(.donut-slice[data-status="held"]:hover) .donut-tooltip[data-status="held"] { opacity: 1; }
     .donut-total { fill: #0F2744; font-size: 20px; font-weight: 750; }
     .donut-caption { fill: #64748B; font-size: 10px; }
     .donut-legend { display: flex; flex-direction: column; gap: 0.45rem; flex: 1 1 auto; min-width: 230px; }
