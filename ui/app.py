@@ -85,7 +85,7 @@ SCENARIOS = [
 APP_CSS = """
 <style>
     .stApp { background: #F4F7FA; }
-    .block-container { padding-top: 1.1rem; padding-bottom: 2.2rem; max-width: 1280px; }
+    .block-container { padding-top: 1.1rem; padding-bottom: 2.2rem; max-width: 1280px; width: 100%; }
     [data-testid="stSidebar"] { background: #0F2744; }
     [data-testid="stSidebar"] h1,
     [data-testid="stSidebar"] h2,
@@ -153,8 +153,11 @@ APP_CSS = """
     }
     [data-testid="stStatusWidget"],
     [data-testid="stDecoration"],
+    [data-testid="stSidebarResizeHandle"],
     .stDeployButton { display: none !important; }
-    header[data-testid="stHeader"] { background: transparent; }
+    header[data-testid="stHeader"] { display: none !important; }
+    [data-testid="stMain"] { overflow-x: hidden !important; }
+    [data-testid="stSidebar"] { min-width: 260px !important; max-width: 280px !important; }
     h1, h2, h3 { color: #0F2744; letter-spacing: -0.02em; }
     .workspace-kicker {
         color: #0F766E;
@@ -188,11 +191,12 @@ APP_CSS = """
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
+        flex-wrap: wrap;
         gap: 1rem;
         margin-bottom: 0.85rem;
     }
-    .overview-copy { flex: 1; min-width: 0; }
-    .donut-card { width: 468px; flex: 0 0 468px; padding: 0.95rem 1.05rem 1.7rem 1.05rem; overflow: visible; }
+    .overview-copy { flex: 1 1 280px; min-width: 0; }
+    .donut-card { width: min(468px, 100%); flex: 1 1 360px; max-width: 468px; padding: 0.95rem 1.05rem 1.7rem 1.05rem; overflow: visible; }
     .donut-title { color: #475569; font-size: 0.82rem; font-weight: 700; margin-bottom: 0.55rem; }
     .donut-body { display: flex; align-items: center; gap: 1rem; }
     .donut-chart-wrap { position: relative; width: 156px; height: 156px; flex: 0 0 156px; }
@@ -240,7 +244,7 @@ APP_CSS = """
     .kpi-rejected .kpi-icon { background: #FEE2E2; color: #B91C1C; }
     .kpi-info .kpi-icon { background: #DBEAFE; color: #1D4ED8; }
     .kpi-label { color: #475569; font-size: 0.78rem; font-weight: 650; }
-    .kpi-amount { color: #0F2744; font-size: 1.9rem; font-weight: 750; line-height: 1.15; }
+    .kpi-amount { color: #0F2744; font-size: 1.7rem; font-weight: 750; line-height: 1.15; white-space: nowrap; }
     .kpi-meta { color: #64748B; font-size: 0.8rem; margin-top: 0.25rem; }
     .kpi-unknown { color: #B45309; font-size: 0.75rem; margin-top: 0.3rem; }
     .dist-dot { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 999px; flex: 0 0 0.55rem; }
@@ -283,11 +287,11 @@ APP_CSS = """
         padding: 1.1rem 1rem; color: #475569;
     }
     .panel-card { padding: 0.95rem 1rem; margin-bottom: 0.8rem; }
-    @media (max-width: 980px) {
+    @media (max-width: 1280px) {
         .kpi-grid, .identity-grid { grid-template-columns: 1fr 1fr; }
         .timeline { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         .overview-head { flex-direction: column; }
-        .donut-card { width: 100%; flex-basis: auto; }
+        .donut-card { width: 100%; max-width: none; flex-basis: auto; }
     }
     @media (max-width: 768px) {
         .block-container { padding-left: 0.8rem; padding-right: 0.8rem; }
@@ -353,6 +357,16 @@ def _safe_text(value: str | None) -> str:
     return value if value else "—"
 
 
+def _select_run(run_id: str | None) -> None:
+    if run_id:
+        st.session_state["selected_run_id"] = run_id
+        st.session_state["sync_open_invoice"] = True
+    else:
+        st.session_state.pop("selected_run_id", None)
+        st.session_state.pop("open_invoice_id", None)
+        st.session_state.pop("sync_open_invoice", None)
+
+
 def _process_selected(invoice_path: Path, as_of: date) -> None:
     require_live_key()
     detect_format(invoice_path)
@@ -361,7 +375,7 @@ def _process_selected(invoice_path: Path, as_of: date) -> None:
     with redirect_stdout(buffer):
         state = process_invoice(str(invoice_path), as_of=as_of)
     save_run(state, mock_payment_log=buffer.getvalue().strip())
-    st.session_state["selected_run_id"] = state.run_id
+    _select_run(state.run_id)
     st.session_state["queue_filter"] = filter_after_status(state.final_status)
     st.session_state["queue_search"] = ""
     st.session_state["flash"] = f"{invoice_path.name} finished: {status_label(state.final_status)}."
@@ -369,7 +383,7 @@ def _process_selected(invoice_path: Path, as_of: date) -> None:
 
 def _reset_dashboard() -> None:
     reset_scenario()
-    st.session_state.pop("selected_run_id", None)
+    _select_run(None)
     st.session_state.pop("confirm_reset", None)
     st.session_state.pop("uploaded_path", None)
     st.session_state.pop("upload_key", None)
@@ -520,13 +534,17 @@ def _render_queue(rows: list[dict]) -> tuple[list[dict], str | None]:
     selected = resolve_selection(st.session_state.get("selected_run_id"), all_ids, visible_ids)
     option_ids = visible_ids if selected in visible_ids or selected is None else [selected, *visible_ids]
     labels = {row["run_id"]: row for row in rows}
+    if st.session_state.pop("sync_open_invoice", False) and selected in option_ids:
+        st.session_state["open_invoice_id"] = selected
+    elif st.session_state.get("open_invoice_id") not in option_ids:
+        st.session_state["open_invoice_id"] = selected if selected in option_ids else option_ids[0]
     selected_run_id = st.selectbox(
         "Open invoice",
         option_ids,
-        index=option_ids.index(selected) if selected in option_ids else 0,
         format_func=lambda run_id: (
             f"{labels[run_id]['invoice_number'] or '—'} · {labels[run_id]['status_label']} · {labels[run_id]['vendor'] or '—'}"
         ),
+        key="open_invoice_id",
     )
     st.session_state["selected_run_id"] = selected_run_id
     if selected_run_id not in visible_ids:
@@ -545,7 +563,7 @@ def _render_actions(state) -> None:
         if approve_col.button(approve_label, type="primary", width="stretch"):
             try:
                 paid_state, mock_log = approve_held_invoice(state.run_id)
-                st.session_state["selected_run_id"] = paid_state.run_id
+                _select_run(paid_state.run_id)
                 st.session_state["pending_queue_filter"] = "paid"
                 st.session_state["flash"] = mock_log or paid_state.payment.detail
                 st.rerun()
@@ -555,7 +573,7 @@ def _render_actions(state) -> None:
         if reject_col.button("Reject", width="stretch"):
             try:
                 rejected = reject_held_invoice(state.run_id, reason=reason.strip() or "Human VP rejected the flagged invoice.")
-                st.session_state["selected_run_id"] = rejected.run_id
+                _select_run(rejected.run_id)
                 st.session_state["pending_queue_filter"] = "rejected"
                 st.session_state["flash"] = "You rejected this invoice. It was not paid."
                 st.rerun()
@@ -589,7 +607,7 @@ def _render_actions(state) -> None:
         if action_col.button("Record simulated send", type="primary", width="stretch"):
             try:
                 send_vendor_info_request(state.run_id)
-                st.session_state["selected_run_id"] = state.run_id
+                _select_run(state.run_id)
                 st.session_state["flash"] = "Vendor email recorded as sent. No email left this machine."
                 st.rerun()
             except ReviewError as exc:
