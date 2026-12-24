@@ -331,8 +331,6 @@ Payment is not an LLM tool. FX preparation happens inside `approve` before the m
 
 ## Above and beyond
 
-The assignment asked for a working local prototype. This solution also includes the pieces a VP would need to review the work:
-
 - Submission video: [Watch the demo video](https://drive.google.com/file/d/1xxy66HnmT1AQL8USjZXKQhxVEjZHs6K6/view?usp=sharing), a LangGraph workflow walkthrough plus the Accounts Payable dashboard, sample invoice outcomes, and human review actions.
 - Extra invoice formats beyond the brief's PDF and text examples: JSON, CSV, and XML.
 - Foreign-currency handling with a local FX quote and a human FX hold.
@@ -340,5 +338,4 @@ The assignment asked for a working local prototype. This solution also includes 
 - Human VP actions for high-value and FX invoices: approve and pay, pay at the proposed rate, or reject.
 - Dashboard uploads, queue search and filters, CSV export, run-evidence JSON, and email-draft download.
 - Demo invoices for the paths the 20 sample files do not cover: missing vendor and over $10,000.
-- Self-correction tests with mocked model responses, so the critique loop can be checked without an API key.
 - Approval and critique history on the terminal trace and dashboard when the loop takes a second look.
