@@ -15,6 +15,8 @@ output/
 *.log
 .DS_Store
 .cursor/
+AGENTS.md
+docs/interview/
 docs/*.mp4
 docs/*.mov
 !docs/galatiq_invoice_demo.mp4

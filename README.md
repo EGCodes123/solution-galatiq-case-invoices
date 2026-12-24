@@ -207,7 +207,6 @@ start.bat --test
 .
 ├── README.md                      Solution review guide and repository landing page
 ├── CASE.md                        Original assignment brief
-├── AGENTS.md                      Runtime and authority rules
 ├── main.py                        CLI
 ├── graph.py                       LangGraph construction, wrappers, and routing
 ├── db.py                          SQLite setup, queries, ledger, persisted runs, and `python3 db.py`
